@@ -319,7 +319,7 @@ namespace ROS2.Test
             RequireWindows();
 
             string directory = @"C:\long\workspace\Packages\typesupport\Runtime\Ros2ForUnity\Plugins\Windows\x86_64";
-            string library = "unity2foxglove_foxrun_interfaces_v1_phase181_state48_d288_ed82_f1_envelope__rosidl_typesupport_c_native.dll";
+            string library = "terun_interfaces_v1_envelope__rosidl_typesupport_c_native.dll";
 
             string candidate = DllLoadUtilsWindowsDesktop.BuildRegisteredLibraryPath(directory, library);
 
