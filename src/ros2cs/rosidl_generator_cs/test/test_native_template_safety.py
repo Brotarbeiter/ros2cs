@@ -15,6 +15,7 @@
 
 """Regression tests for generated native/C# template safety contracts."""
 
+import re
 import unittest
 from pathlib import Path
 
@@ -76,14 +77,25 @@ class NativeTemplateSafetyTest(unittest.TestCase):
 
     def test_sequence_reinit_finis_existing_capacity(self):
         """Message reuse must fini old sequence storage and clear metadata before reinitialization."""
+        fini_block_pattern = re.compile(
+            r"if \(size_changed && previous_sequence_capacity != 0\)\s*\{([^}]*)\}"
+        )
         for template_name in ("msg.c.em", "srv.c.em"):
             with self.subTest(template=template_name):
                 template = read_template(template_name)
                 self.assertIn("previous_sequence_capacity", template)
                 self.assertIn("size_changed && previous_sequence_capacity != 0", template)
-                self.assertGreaterEqual(
-                    template.count("Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata."),
-                    2)
+                fini_blocks = fini_block_pattern.findall(template)
+                self.assertEqual(
+                    2,
+                    len(fini_blocks),
+                    "expected primitive and nested/string sequence fini blocks",
+                )
+                for block in fini_blocks:
+                    self.assertIn("__Sequence__fini(&ros_message->@(member.name));", block)
+                    self.assertIn("ros_message->@(member.name).data = NULL;", block)
+                    self.assertIn("ros_message->@(member.name).size = 0;", block)
+                    self.assertIn("ros_message->@(member.name).capacity = 0;", block)
 
     def test_indexed_sequence_accessors_reject_out_of_bounds_indices(self):
         """Indexed array/sequence accessors must reject negative and overflow indices."""
