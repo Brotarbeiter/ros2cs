@@ -21,7 +21,11 @@ name drift, and stale partial outputs left behind by failed generator processes.
 """
 
 import importlib.util
+import os
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +148,95 @@ class GeneratorCMakeContractTest(unittest.TestCase):
             self.assertIn(
                 f'"${{rosidl_generator_cs_TEMPLATE_DIR}}/{template_name}"',
                 cmake_source)
+
+    def test_all_generated_targets_serialize_behind_cs_codegen_target(self):
+        """Every target consuming generated C or C# outputs must depend on the __cs target.
+
+        In GNU Make builds, targets that reference outputs of a shared multi-output
+        add_custom_command without depending on its owning custom target can run
+        clean_generate.py concurrently and delete files while another target compiles them.
+        """
+        cmake_source = (
+            PACKAGE_ROOT / "cmake" / "rosidl_generator_cs_generate_interfaces.cmake").read_text()
+
+        self.assertRegex(
+            cmake_source,
+            r'add_dependencies\(\$\{_generated_msg_c_structs_target\}\s+'
+            r'"\$\{rosidl_generate_interfaces_TARGET\}\$\{_target_suffix\}"\s*\)')
+        self.assertRegex(
+            cmake_source,
+            r'add_dependencies\(\$\{_generated_srv_c_structs_target\}\s+'
+            r'"\$\{rosidl_generate_interfaces_TARGET\}\$\{_target_suffix\}"\s*\)')
+        ts_dependencies = re.findall(
+            r'add_dependencies\(\$\{_target_name\}\s+'
+            r'\$\{rosidl_generate_interfaces_TARGET\}__\$\{_typesupport_impl\}\s+'
+            r'"\$\{rosidl_generate_interfaces_TARGET\}\$\{_target_suffix\}"\s*\)',
+            cmake_source)
+        self.assertEqual(
+            2,
+            len(ts_dependencies),
+            "both message and service typesupport shared libraries must depend on __cs")
+        self.assertRegex(
+            cmake_source,
+            r'add_dependencies\(\$\{PROJECT_NAME\}_assembly\s+'
+            r'"\$\{rosidl_generate_interfaces_TARGET\}\$\{_target_suffix\}"\s*\)')
+
+    def test_outputs_manifest_preserves_mtime_when_unchanged(self):
+        """Reconfiguring with identical outputs must not bump rosidl_generator_cs__outputs.txt."""
+        cmake_exe = shutil.which("cmake")
+        if not cmake_exe:
+            self.skipTest("cmake is not available on PATH")
+
+        cmake_source = (
+            PACKAGE_ROOT / "cmake" / "rosidl_generator_cs_generate_interfaces.cmake").read_text()
+        match = re.search(
+            r"function\(_rosidl_generator_cs_write_outputs_manifest\b.*?endfunction\(\)",
+            cmake_source,
+            re.DOTALL)
+        self.assertIsNotNone(
+            match,
+            "expected _rosidl_generator_cs_write_outputs_manifest helper in CMake script")
+        helper_source = match.group(0)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = pathlib.Path(temp_dir)
+            manifest = temp_path / "rosidl_generator_cs__outputs.txt"
+            probe_script = temp_path / "probe.cmake"
+            probe_script.write_text(
+                helper_source + "\n"
+                'string(REPLACE "|" ";" _entries "${TEST_ENTRIES}")\n'
+                '_rosidl_generator_cs_write_outputs_manifest("${TEST_MANIFEST}" ${_entries})\n',
+                encoding="utf-8")
+
+            def run_probe(entries):
+                subprocess.run(
+                    [
+                        cmake_exe,
+                        f"-DTEST_MANIFEST={manifest.as_posix()}",
+                        f"-DTEST_ENTRIES={'|'.join(entries)}",
+                        "-P",
+                        str(probe_script),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True)
+
+            run_probe(["a.cs", "b_s.c"])
+            self.assertEqual(["a.cs", "b_s.c"], manifest.read_text(encoding="utf-8").splitlines())
+
+            pinned_time = 1700000000
+            os.utime(manifest, (pinned_time, pinned_time))
+            run_probe(["a.cs", "b_s.c"])
+            self.assertEqual(
+                pinned_time,
+                int(manifest.stat().st_mtime),
+                "identical output list must not rewrite the manifest")
+
+            run_probe(["a.cs", "b_s.c", "c.cs"])
+            self.assertEqual(
+                ["a.cs", "b_s.c", "c.cs"],
+                manifest.read_text(encoding="utf-8").splitlines())
+            self.assertGreater(manifest.stat().st_mtime, pinned_time)
 
 
 class CleanGenerateWrapperTest(unittest.TestCase):

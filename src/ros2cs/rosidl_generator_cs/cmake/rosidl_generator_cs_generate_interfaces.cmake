@@ -19,6 +19,8 @@
 # - Preserved per-message/per-service native shared libraries for compatibility while removing repeated struct compilation.
 # - Shortened generated CMake logical target names while preserving runtime native library names.
 # - Loaded ament_cmake explicitly for ROS 2 Lyrical rosidl extension contexts.
+# - Serialized generated C/C# consumers behind the __cs codegen target and preserved
+#   rosidl_generator_cs__outputs.txt mtime across unchanged reconfigures.
 
 find_package(ament_cmake REQUIRED)
 find_package(rosidl_generator_c REQUIRED)
@@ -214,6 +216,23 @@ if(NOT rosidl_generator_cs_CLEAN_GENERATE)
   message(FATAL_ERROR "rosidl_generator_cs clean generator wrapper was not registered")
 endif()
 
+# Write the declared outputs manifest only when its contents change so
+# unchanged CMake reconfigures do not invalidate generated outputs.
+function(_rosidl_generator_cs_write_outputs_manifest outputs_file)
+  set(_content "")
+  foreach(_entry IN LISTS ARGN)
+    string(APPEND _content "${_entry}\n")
+  endforeach()
+  set(_unchanged FALSE)
+  if(EXISTS "${outputs_file}")
+    file(READ "${outputs_file}" _existing_content)
+    string(COMPARE EQUAL "${_existing_content}" "${_content}" _unchanged)
+  endif()
+  if(NOT _unchanged)
+    file(WRITE "${outputs_file}" "${_content}")
+  endif()
+endfunction()
+
 set(_generated_cs_outputs
   ${_generated_msg_cs_files}
   ${_generated_msg_c_files}
@@ -223,10 +242,7 @@ set(_generated_cs_outputs
   ${_generated_srv_c_ts_files}
 )
 set(_generated_cs_outputs_file "${CMAKE_CURRENT_BINARY_DIR}/rosidl_generator_cs__outputs.txt")
-file(WRITE "${_generated_cs_outputs_file}" "")
-foreach(_generated_cs_output IN LISTS _generated_cs_outputs)
-  file(APPEND "${_generated_cs_outputs_file}" "${_generated_cs_output}\n")
-endforeach()
+_rosidl_generator_cs_write_outputs_manifest("${_generated_cs_outputs_file}" ${_generated_cs_outputs})
 
 message(STATUS "Generating C# code for ROS interfaces ${_generated_msg_cs_files} and ${_generated_srv_cs_files}")
 set(ros2_distro "$ENV{ROS_DISTRO}")
@@ -320,6 +336,9 @@ if(_generated_msg_c_files)
       ${_pkg_name}
     )
   endforeach()
+  add_dependencies(${_generated_msg_c_structs_target}
+    "${rosidl_generate_interfaces_TARGET}${_target_suffix}"
+  )
   if(TARGET ${PROJECT_NAME}__rosidl_generator_c)
     add_dependencies(${_generated_msg_c_structs_target}
       ${PROJECT_NAME}__rosidl_generator_c
@@ -357,6 +376,9 @@ if(_generated_srv_c_files)
       ${_pkg_name}
     )
   endforeach()
+  add_dependencies(${_generated_srv_c_structs_target}
+    "${rosidl_generate_interfaces_TARGET}${_target_suffix}"
+  )
   if(TARGET ${PROJECT_NAME}__rosidl_generator_c)
     add_dependencies(${_generated_srv_c_structs_target}
       ${PROJECT_NAME}__rosidl_generator_c
@@ -447,6 +469,7 @@ if(_generated_msg_c_ts_count GREATER 0)
 
   add_dependencies(${_target_name}
     ${rosidl_generate_interfaces_TARGET}__${_typesupport_impl}
+    "${rosidl_generate_interfaces_TARGET}${_target_suffix}"
   )
 
   if(NOT rosidl_generate_interfaces_SKIP_INSTALL)
@@ -542,6 +565,7 @@ if(_generated_srv_c_ts_count GREATER 0)
 
   add_dependencies(${_target_name}
     ${rosidl_generate_interfaces_TARGET}__${_typesupport_impl}
+    "${rosidl_generate_interfaces_TARGET}${_target_suffix}"
   )
 
   if(NOT rosidl_generate_interfaces_SKIP_INSTALL)
