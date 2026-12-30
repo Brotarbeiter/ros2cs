@@ -35,6 +35,8 @@ set(_assemblies_dep_dlls
 
 add_dotnet_executable(ros2cs_spin_benchmark
   Ros2csSpinBenchmark.cs
+  BenchmarkArguments.cs
+  models/BenchmarkModels.cs
   INCLUDE_DLLS
   ${_assemblies_dep_dlls}
 )

@@ -152,6 +152,7 @@ set(CS_INTERFACES
 set(CS_NATIVE
   native/RCLRet.cs
   native/NativeRcl.cs
+  native/NativeRcl.Entities.cs
   native/NativeRclInterface.cs
   native/NativeRmwInterface.cs
   native/NativeTypes.cs
@@ -167,16 +168,26 @@ set(CS_SOURCES
   ${CS_UTILS}
   Clock.cs
   Client.cs
+  client/Client.Requests.cs
+  client/Client.PendingTasksView.cs
   Service.cs
   NativeReleaseResult.cs
   Node.cs
+  node/Node.Entities.cs
+  node/Node.Graph.cs
   NodeOptions.cs
   Publisher.cs
   QualityOfServiceProfile.cs
   Ros2cs.cs
+  runtime/Ros2cs.Lifecycle.cs
+  runtime/Ros2cs.Nodes.cs
+  runtime/Ros2cs.Spin.cs
+  runtime/Ros2cs.SpinHelpers.cs
   Subscription.cs
   TopicNamesAndTypes.cs
   WaitSet.cs
+  waitset/WaitSet.Registration.cs
+  waitset/WaitSet.Storage.cs
   properties/AssemblyInfo.cs
 )
 
