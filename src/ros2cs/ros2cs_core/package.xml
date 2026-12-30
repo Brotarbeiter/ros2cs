@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
-<?xml-model href="http://download.ros.org/schema/package_format2.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
-<package format="2">
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
   <name>ros2cs_core</name>
   <version>2.0.0</version>
   <description>An implementation of rcl (ros client library) in C#</description>
@@ -20,6 +20,15 @@
   <build_depend>rcutils</build_depend>
   <build_depend>rmw</build_depend>
   <build_depend>rosidl_generator_c</build_depend>
+  <!-- Ensure workspace message packages collected into standalone/ build before ros2cs_core. -->
+  <build_depend>action_msgs</build_depend>
+  <build_depend>builtin_interfaces</build_depend>
+  <build_depend>rcl_interfaces</build_depend>
+  <build_depend>rosgraph_msgs</build_depend>
+  <build_depend condition="$ROS_DISTRO != humble">service_msgs</build_depend>
+  <build_depend>statistics_msgs</build_depend>
+  <build_depend condition="$ROS_DISTRO != humble">type_description_interfaces</build_depend>
+  <build_depend>unique_identifier_msgs</build_depend>
 
   <exec_depend>rcl</exec_depend>
 
