@@ -7,6 +7,6 @@ Esteve Fernandez (esteve@apache.org)
 Samuel Lindgren (samuel@dynorobotics.se)
 Adam Dabrowski (adam.dabrowski@robotec.ai, adamdbrw@gmail.com)
 
-Modifications Copyright (c) 2026 Jianbin Liu (JianbinLiu-CFLab fork).
+Modifications Copyright (c) 2026 Jianbin Liu (Brotarbeiter fork).
 The fork updates Jazzy/Lyrical runtime behavior, native interop, graph APIs,
 Unity/R2FU compatibility, and validation coverage.

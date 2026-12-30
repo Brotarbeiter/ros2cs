@@ -2,7 +2,7 @@
 #
 # Modifications by Jianbin Liu:
 # - Add a ROS 2 Lyrical preview repository set parallel to the Jazzy maintenance line.
-# - Keep rosidl_python on the JianbinLiu-CFLab fork pinned to a verified commit.
+# - Keep rosidl_python on the Brotarbeiter fork pinned to a verified commit.
 #   The current pin is upstream 0.27.2 and does not carry the shortened Python
 #   extension CMake target patch used by the Jazzy and Humble pins; backport it
 #   only if a Lyrical build hits the MSVC path limit.
@@ -24,7 +24,7 @@ repositories:
     version: lyrical
   ros2/rosidl_python:
     type: git
-    url: https://github.com/JianbinLiu-CFLab/rosidl_python.git
+    url: https://github.com/Brotarbeiter/rosidl_python.git
     version: a7e54557a4f6a910f1c4dfa9cf590e36f8828413
   ros2/common_interfaces:
     type: git
@@ -53,7 +53,7 @@ repositories:
   # Build-tool inputs pinned to verified commits.
   external/build_tools/dotnet_cmake_module:
     type: git
-    url: https://github.com/JianbinLiu-CFLab/dotnet_cmake_module.git
+    url: https://github.com/Brotarbeiter/dotnet_cmake_module.git
     version: f64cee9b55fcb14079b7f298375d8ad426318c06
   external/build_tools/ament_cmake_export_assemblies:
     type: git

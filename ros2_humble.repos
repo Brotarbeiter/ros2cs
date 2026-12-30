@@ -3,7 +3,7 @@
 # Modifications by Jianbin Liu:
 # - Added legacy/unmaintained status header.
 # - Pointed dotnet_cmake_module to the maintained fork commit with fixed test registration.
-# - Pinned rosidl_python to the JianbinLiu-CFLab Humble fork commit that shortens generated
+# - Pinned rosidl_python to the Brotarbeiter Humble fork commit that shortens generated
 #   Python extension CMake targets (0.14.6 plus the backport of the Jazzy fork patch), to reduce
 #   the risk of MSVC path-length failures on long Windows build roots, and so a src/ros2 checkout
 #   left by another distro cannot shadow it.
@@ -13,7 +13,7 @@
 repositories:
   ros2/rosidl_python:
     type: git
-    url: https://github.com/JianbinLiu-CFLab/rosidl_python.git
+    url: https://github.com/Brotarbeiter/rosidl_python.git
     version: 5ba6164cb27427d66496dcb047d41337df2caab9
   ros2/rosidl_defaults:
     type: git
@@ -45,7 +45,7 @@ repositories:
     version: humble
   external/build_tools/dotnet_cmake_module:
     type: git
-    url: https://github.com/JianbinLiu-CFLab/dotnet_cmake_module.git
+    url: https://github.com/Brotarbeiter/dotnet_cmake_module.git
     version: f64cee9b55fcb14079b7f298375d8ad426318c06
   external/build_tools/ament_cmake_export_assemblies:
     type: git

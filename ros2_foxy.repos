@@ -3,7 +3,7 @@
 # Modifications by Jianbin Liu:
 # - Added legacy/unmaintained status header.
 #
-# Legacy distro file - not maintained on JianbinLiu-CFLab/main.
+# Legacy distro file - not maintained on Brotarbeiter/main.
 # Use ros2_jazzy.repos for the active maintenance line.
 
 repositories:
