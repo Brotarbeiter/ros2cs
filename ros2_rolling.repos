@@ -3,13 +3,13 @@
 # Modifications by Jianbin Liu:
 # - Added legacy/unmaintained status header.
 #
-# Unmaintained on JianbinLiu-CFLab/main.
+# Unmaintained on Brotarbeiter/main.
 # This file tracks upstream Rolling/HEAD-style branches and is not verified for
 # the active Jazzy maintenance line.
 # It is retained as historical reference only and is likely incompatible with
 # the current source without manual updates. In particular, it does not include
 # example_interfaces and still uses the upstream RobotecAI dotnet_cmake_module
-# 1.1.0 rather than the JianbinLiu-CFLab fork used by the active Jazzy line.
+# 1.1.0 rather than the Brotarbeiter fork used by the active Jazzy line.
 
 repositories:
   ros2/rosidl_defaults:

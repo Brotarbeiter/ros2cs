@@ -10,7 +10,7 @@ Originated from ros2_dotnet/ros2_dotnet and later co-developed in adambrw/ros2_d
 Since then, a closed source version was developed by Robotec.ai, including major changes to almost all parts of the project, before
 being released back into open source as ros2cs.
 
-Modifications Copyright (c) 2026 Jianbin Liu (JianbinLiu-CFLab fork).
+Modifications Copyright (c) 2026 Jianbin Liu (Brotarbeiter fork).
 The fork updates the Jazzy maintenance line, Lyrical preview path, build/test
 tooling, generated-message behavior, Unity/R2FU compatibility boundary, and
 runtime validation evidence.

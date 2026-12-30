@@ -28,14 +28,14 @@ Current GREEN evidence for this maintenance branch is:
   subscriptions and services exercised against the external `ros2` CLI, plus the load diagnostics.
 - `ros2cs_common`, `ros2cs_core`, and generated message assemblies on `netstandard2.0`.
 - `ros2cs_tests` and `ros2cs_examples` on `net10.0`.
-- Latest public maintenance release: [`v1.1.0`](https://github.com/JianbinLiu-CFLab/ros2cs/releases/tag/v1.1.0).
+- Latest public maintenance release: [`v1.1.0`](https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0).
 
 Windows 11 is an expected target but was not the OS used for the current local validation. Older ROS 2 distributions in this README are legacy context unless fresh evidence is added.
 
 ROS 2 Lyrical is a supported Windows runtime and artifact line for this fork
 through `ros2_lyrical.repos`. The environment launchers used by local
 validation (`Scripts/env/Enter-Ros2<Distro>Env.py`) live in the
-[ros2unity-release](https://github.com/JianbinLiu-CFLab/ros2unity-release)
+[ros2unity-release](https://github.com/Brotarbeiter/ros2unity-release)
 workspace, not in this repository. Jazzy remains the default maintenance and CI
 baseline. The Lyrical ROS2 For Unity package also ships `rmw_zenoh_cpp`;
 Fast DDS stays the default RMW.

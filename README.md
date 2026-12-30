@@ -6,7 +6,7 @@ Ros2cs
 > Modifications by Jianbin Liu:
 > - Documented the current conservative verification status for the Jazzy maintenance branch.
 > - Clarified Windows 10 LTSC validation, .NET target framework split, and legacy Ubuntu status.
-> - Declared the JianbinLiu-CFLab `main` branch as the maintained integration line.
+> - Declared the Brotarbeiter `main` branch as the maintained integration line.
 > - Updated tests/examples target framework references to .NET 10.
 > - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 > - Documented the Humble, Jazzy and Lyrical Linux CI matrix.
@@ -20,7 +20,7 @@ Ros2cs is also an independent part of [Ros2 For Unity](https://github.com/Robote
 
 ### Maintained integration line
 
-For the JianbinLiu-CFLab fork, `main` is the maintained integration line.
+For the Brotarbeiter fork, `main` is the maintained integration line.
 
 The upstream RobotecAI repository and its historical branches remain the original source and licensing history, but they are no longer used as the active integration target for this Jazzy/R2FU line. Upstream changes should be reviewed and cherry-picked deliberately rather than merged blindly.
 
@@ -28,20 +28,20 @@ Downstream projects should use the latest public maintenance release for a
 stable, reproducible pin:
 
 ```text
-https://github.com/JianbinLiu-CFLab/ros2cs.git
+https://github.com/Brotarbeiter/ros2cs.git
 version: v1.1.0
 ```
 
 Use `main` only when intentionally tracking current development:
 
 ```text
-https://github.com/JianbinLiu-CFLab/ros2cs.git
+https://github.com/Brotarbeiter/ros2cs.git
 version: main
 ```
 
 Release notes and artifacts:
 
-- https://github.com/JianbinLiu-CFLab/ros2cs/releases/tag/v1.1.0
+- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0
 
 ### Features
 
