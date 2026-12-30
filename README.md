@@ -13,6 +13,7 @@ Ros2cs
 > - Documented the Linux standalone native closure check and the current Unity artifact validation.
 > - Documented the Windows long-path native library loading and its evidence.
 > - Refreshed the verification evidence baseline to v1.1.0.
+> - Updated release references to v1.2.0 and documented the ros2cs_core standalone dependency-order fix.
 
 A C# .NET library for ROS2, including C# implementation of rcl APIs, message generation, tests and examples.
 
@@ -29,7 +30,7 @@ stable, reproducible pin:
 
 ```text
 https://github.com/Brotarbeiter/ros2cs.git
-version: v1.1.0
+version: v1.2.0
 ```
 
 Use `main` only when intentionally tracking current development:
@@ -41,7 +42,8 @@ version: main
 
 Release notes and artifacts:
 
-- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0
+- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0
+- previous: https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0
 
 ### Features
 
@@ -71,8 +73,11 @@ Verified in the current local validation:
 
 Evidence baseline: the Windows runtime and Unity results above come from the `v1.1.0` release
 validation on the packaged Humble, Jazzy and Lyrical Windows ZIPs and the Jazzy Ubuntu WSL2 ZIP
-built from ros2cs `bd2df20` and ROS2 For Unity `8ca6fc2`. Each release needs a fresh run on its
-tagged commits.
+built from ros2cs `bd2df20` and ROS2 For Unity `8ca6fc2`. For `v1.2.0`, `ros2cs_core/package.xml`
+uses format 3 and declares the workspace message packages collected by `-DSTANDALONE_BUILD=ON` so
+`ros2cs_core` builds after them instead of picking older DLLs from the base ROS 2 installation
+(which caused missing-procedure load failures in `v1.1.0` Humble and Jazzy `rosgraph_msgs`
+`*_native.dll` libraries). Each release needs a fresh run on its tagged commits.
 
 Verified in the current CI validation:
 

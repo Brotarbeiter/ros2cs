@@ -10,6 +10,7 @@
 > - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 > - Documented the Windows native library loader: registered directories, long paths, load diagnostics and limits.
 > - Documented Visual Studio 2022 as the release toolchain.
+> - Updated the target release tag to v1.2.0 and documented the ros2cs_core standalone message-package build order.
 
 ## Building
 
@@ -28,7 +29,7 @@ Current GREEN evidence for this maintenance branch is:
   subscriptions and services exercised against the external `ros2` CLI, plus the load diagnostics.
 - `ros2cs_common`, `ros2cs_core`, and generated message assemblies on `netstandard2.0`.
 - `ros2cs_tests` and `ros2cs_examples` on `net10.0`.
-- Latest public maintenance release: [`v1.1.0`](https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0).
+- Target maintenance release: [`v1.2.0`](https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0) (previous: [`v1.1.0`](https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0)).
 
 Windows 11 is an expected target but was not the OS used for the current local validation. Older ROS 2 distributions in this README are legacy context unless fresh evidence is added.
 
@@ -124,6 +125,14 @@ artifact evidence when comparing Jazzy and Lyrical results.
 By default, Windows build process generates standalone libraries in
 `install-$ROS_DISTRO/standalone` (for example, `install-jazzy/standalone`).
 You can disable this feature by setting CMake option `STANDALONE_BUILD` to `OFF`.
+
+`ros2cs_core/package.xml` (format 3) declares the workspace message packages collected by
+`STANDALONE_BUILD=ON` (`action_msgs`, `builtin_interfaces`, `rcl_interfaces`, `rosgraph_msgs`,
+`statistics_msgs`, `unique_identifier_msgs`, and on non-Humble distros `service_msgs` and
+`type_description_interfaces`) as `<build_depend>` entries so `colcon` builds them before
+`ros2cs_core`. Without those dependencies, `ros2cs_core` can fall back to older DLLs from the base
+ROS 2 installation; in `v1.1.0` Humble and Jazzy Windows packages, that produced `rosgraph_msgs`
+DLL mismatches where 27 `*_native.dll` libraries failed to load (`WinError 127`).
 
 The standalone Windows build selects OpenSSL 1.1 for Humble and OpenSSL 3 for
 Jazzy and Lyrical. CMake selects `libssl` and `libcrypto` from the same directory
