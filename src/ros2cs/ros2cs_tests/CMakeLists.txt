@@ -10,6 +10,7 @@
 # - Raised the CTest timeout for the expanded managed test suite.
 # - Added a Windows extended-length native loader fixture for ros2cs_common coverage.
 # - Added a same-directory dependency DLL pair for Windows exact-load coverage.
+# - Split large C# test fixtures into domain subfolders under src/.
 #
 
 cmake_minimum_required(VERSION 3.6)
@@ -101,17 +102,31 @@ if(BUILD_TESTING)
     src/CreateNodeTest.cs
     src/InitShutdownTest.cs
     src/LargeMessageTest.cs
-    src/MessagesTest.cs
-    src/NativeLifecycleContractTest.cs
     src/NodeTest.cs
-    src/NativeMethodsTest.cs
-    src/Ros2csCommonTest.cs
+    src/ServiceTest.cs
+    src/TestUtils.cs
     src/WaitSetHandleLifetimeTest.cs
     src/WaitSetLifecycleRaceTest.cs
-    src/ClientTest.cs
-    src/ServiceTest.cs
-    src/SubscriptionTest.cs
-    src/TestUtils.cs
+    src/client/ClientTest.cs
+    src/client/ClientTest.LifecycleAndCancellation.cs
+    src/common/Ros2csCommonTest.cs
+    src/common/Ros2csCommonTest.LoggerAndPrimitives.cs
+    src/common/Ros2csCommonTest.SettingsAndUnixLoader.cs
+    src/common/Ros2csCommonTest.TypeSupportBackends.cs
+    src/common/Ros2csCommonTest.WindowsExactLoad.cs
+    src/common/Ros2csCommonTest.WindowsSearchFallback.cs
+    src/lifecycle/NativeLifecycleContractTest.cs
+    src/lifecycle/NativeLifecycleContractTest.NodesAndEntities.cs
+    src/lifecycle/NativeLifecycleContractTest.Shutdown.cs
+    src/messages/MessagesTest.cs
+    src/messages/MessagesTest.OwnershipAndNesting.cs
+    src/messages/MessagesTest.Strings.cs
+    src/native/NativeNodeAndServiceTest.cs
+    src/native/NativePubSubAndWaitSetTest.cs
+    src/native/NativeQosAndClockTest.cs
+    src/native/NativeRclAndNodeInitTest.cs
+    src/subscription/SubscriptionTest.cs
+    src/subscription/SubscriptionTest.DeliveryAndQos.cs
     "${CMAKE_CURRENT_BINARY_DIR}/LongPathNativeFixture.cs"
   )
 
