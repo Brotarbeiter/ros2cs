@@ -17,10 +17,12 @@
 // - Split rcl exception throwing so callers can inspect/filter native error messages.
 // - Ensured native error strings are released even if managed marshaling fails.
 // - Added non-throwing rcl exception creation for release paths that collect errors.
+// - Decoded native UTF-8 strings explicitly in PtrToString instead of using system ANSI code pages.
 
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace ROS2
 {
@@ -112,15 +114,28 @@ namespace ROS2
       return errorString;
     }
 
-    /// <summary> Marshal a pointer to string </summary>
-    /// <returns> String or null if the pointer was Zero </returns>
+    /// <summary> Marshal a NUL-terminated UTF-8 pointer to a managed string. </summary>
+    /// <returns> String or null if the pointer was Zero. </returns>
     internal static string PtrToString(IntPtr p)
     {
       if (p == IntPtr.Zero)
       {
         return null;
       }
-      return Marshal.PtrToStringAnsi(p);
+
+      int length = 0;
+      while (Marshal.ReadByte(p, length) != 0)
+      {
+        ++length;
+      }
+      if (length == 0)
+      {
+        return String.Empty;
+      }
+
+      byte[] bytes = new byte[length];
+      Marshal.Copy(p, bytes, 0, length);
+      return Encoding.UTF8.GetString(bytes);
     }
   }
 }

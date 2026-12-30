@@ -18,6 +18,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -43,6 +44,7 @@ namespace ROS2.Test
             {
                 Ros2csLogger.SetCallback(level, null);
             }
+            Ros2csLogger.SetCallbackExceptionHandler(null);
             GlobalVariables.SetLoaderSettings(false, "", "");
         }
 
@@ -52,6 +54,100 @@ namespace ROS2.Test
             Ros2csLogger.SetCallback(LogLevel.INFO, _ => throw new InvalidOperationException("expected test callback failure"));
 
             Assert.DoesNotThrow(() => Ros2csLogger.GetInstance().LogInfo("callback failure should be isolated"));
+        }
+
+        [Test]
+        public void LoggerCallbackExceptionInvokesRegisteredExceptionHandler()
+        {
+            var expectedException = new InvalidOperationException("expected callback failure");
+            int handlerCalls = 0;
+            LogLevel? observedLevel = null;
+            object observedMessage = null;
+            Exception observedException = null;
+
+            Ros2csLogger.SetCallback(LogLevel.INFO, _ => throw expectedException);
+            Ros2csLogger.SetCallbackExceptionHandler((level, message, exception) =>
+            {
+                handlerCalls++;
+                observedLevel = level;
+                observedMessage = message;
+                observedException = exception;
+            });
+
+            Assert.DoesNotThrow(() => Ros2csLogger.GetInstance().LogInfo("callback failure should notify handler"));
+
+            Assert.That(handlerCalls, Is.EqualTo(1));
+            Assert.That(observedLevel, Is.EqualTo(LogLevel.INFO));
+            Assert.That(observedMessage, Is.EqualTo("[ROS2CS] callback failure should notify handler"));
+            Assert.That(observedException, Is.SameAs(expectedException));
+
+            Ros2csLogger.SetCallbackExceptionHandler((_, _, _) => throw new InvalidOperationException("handler failure"));
+            Assert.DoesNotThrow(() => Ros2csLogger.GetInstance().LogInfo("failing handler must also be isolated"));
+        }
+
+        [Test]
+        public void LoggerCallbackReentrancyAllowsShallowNestingAndCapsInfiniteRecursion()
+        {
+            var observedMessages = new System.Collections.Generic.List<string>();
+            Ros2csLogger.SetCallback(LogLevel.INFO, message =>
+            {
+                string text = (string)message;
+                observedMessages.Add(text);
+                if (text == "[ROS2CS] outer")
+                {
+                    Ros2csLogger.GetInstance().LogInfo("inner");
+                }
+            });
+
+            Ros2csLogger.GetInstance().LogInfo("outer");
+            Assert.That(observedMessages, Is.EqualTo(new[] { "[ROS2CS] outer", "[ROS2CS] inner" }));
+
+            int recursiveCalls = 0;
+            Ros2csLogger.SetCallback(LogLevel.INFO, _ =>
+            {
+                recursiveCalls++;
+                Ros2csLogger.GetInstance().LogInfo("recursive");
+            });
+
+            Assert.DoesNotThrow(() => Ros2csLogger.GetInstance().LogInfo("seed"));
+            Assert.That(recursiveCalls, Is.GreaterThan(1).And.LessThanOrEqualTo(16));
+
+            string afterMessage = null;
+            Ros2csLogger.SetCallback(LogLevel.INFO, message => afterMessage = (string)message);
+            Ros2csLogger.GetInstance().LogInfo("after");
+            Assert.That(afterMessage, Is.EqualTo("[ROS2CS] after"));
+        }
+
+        [Test]
+        public void UtilsPtrToStringDecodesUtf8AndHandlesNullAndEmpty()
+        {
+            Assert.That(Utils.PtrToString(IntPtr.Zero), Is.Null);
+
+            byte[] emptyBytes = { 0 };
+            IntPtr emptyPtr = Marshal.AllocHGlobal(emptyBytes.Length);
+            try
+            {
+                Marshal.Copy(emptyBytes, 0, emptyPtr, emptyBytes.Length);
+                Assert.That(Utils.PtrToString(emptyPtr), Is.EqualTo(String.Empty));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(emptyPtr);
+            }
+
+            byte[] utf8 = Encoding.UTF8.GetBytes(MessagesTest.NonAsciiText);
+            byte[] terminated = new byte[utf8.Length + 1];
+            Array.Copy(utf8, terminated, utf8.Length);
+            IntPtr textPtr = Marshal.AllocHGlobal(terminated.Length);
+            try
+            {
+                Marshal.Copy(terminated, 0, textPtr, terminated.Length);
+                Assert.That(Utils.PtrToString(textPtr), Is.EqualTo(MessagesTest.NonAsciiText));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(textPtr);
+            }
         }
 
         [Test]
@@ -467,6 +563,26 @@ namespace ROS2.Test
         }
 
         [Test]
+        public void UnixConfiguredLibraryWithoutTrailingSeparatorUsesDirectoryJoin()
+        {
+            RequireLinux();
+            string directory = CreateTemporaryDirectory("ros2cs_unix_no_slash");
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "librcutils.so"), "not an ELF image");
+                GlobalVariables.SetLoaderSettings(false, "", directory.TrimEnd(Path.DirectorySeparatorChar));
+                var loader = (DllLoadUtils)new DllLoadUtilsUnix();
+
+                var error = Assert.Throws<UnsatisfiedLinkError>(() => loader.LoadLibraryNoSuffix("rcutils"));
+                Assert.That(error.Message, Does.StartWith(Path.Combine(directory, "librcutils.so")));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
         public void UnixMissingConfiguredLibraryFallsBackToTheDefaultSearch()
         {
             RequireLinux();
@@ -537,6 +653,66 @@ namespace ROS2.Test
             finally
             {
                 loader.FreeLibrary(handle);
+            }
+        }
+
+        [Test]
+        public void WindowsAbsolutePathWithoutTrailingSeparatorLoadsCandidate()
+        {
+            RequireWindows();
+            const string stem = "ros2cs_abs_no_slash_fixture";
+            string directory = PrepareRenamedFixture(
+                Path.Combine(LongPathNativeFixture.ShortDirectory, "abs-no-slash"),
+                stem + ".dll");
+
+            GlobalVariables.SetLoaderSettings(
+                false,
+                "",
+                directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var loader = (DllLoadUtils)new DllLoadUtilsWindowsDesktop();
+            IntPtr handle = loader.LoadLibraryNoSuffix(stem);
+            try
+            {
+                AssertModulePath(handle, Path.Combine(directory, stem + ".dll"));
+            }
+            finally
+            {
+                loader.FreeLibrary(handle);
+            }
+        }
+
+        [Test]
+        public void WindowsRegisteredDirectoryTakesPrecedenceOverPath()
+        {
+            RequireWindows();
+            const string stem = "ros2cs_registered_precedence_fixture";
+            const string fileName = stem + ".dll";
+            Assume.That(TestNativeMethods.GetModuleHandleW(fileName), Is.EqualTo(IntPtr.Zero));
+            string pathDirectory = PrepareRenamedFixture(
+                Path.Combine(LongPathNativeFixture.ShortDirectory, "precedence-path"),
+                fileName);
+            string registeredDirectory = PrepareRenamedFixture(
+                Path.Combine(LongPathNativeFixture.ShortDirectory, "precedence-registered"),
+                fileName);
+            string previousPath = Environment.GetEnvironmentVariable("PATH");
+            Environment.SetEnvironmentVariable("PATH", pathDirectory + ";" + previousPath);
+            GlobalVariables.RegisterNativeLibraryDirectory(registeredDirectory);
+            var loader = (DllLoadUtils)new DllLoadUtilsWindowsDesktop();
+            try
+            {
+                IntPtr handle = loader.LoadLibraryNoSuffix(stem);
+                try
+                {
+                    AssertModulePath(handle, Path.Combine(registeredDirectory, fileName));
+                }
+                finally
+                {
+                    loader.FreeLibrary(handle);
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PATH", previousPath);
             }
         }
 

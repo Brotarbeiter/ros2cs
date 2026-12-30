@@ -29,6 +29,7 @@
 // - Replaced the Windows bare-name LoadLibraryW fallback with an exact search of the application
 //   directory, the system directory and fully qualified PATH entries, excluding the current directory.
 //   Its imports keep the standard search order of the previous fallback below MAX_PATH.
+// - Combined GlobalVariables.absolutePath with library names via Path.Combine so trailing separators are optional.
 
 // Based on http://dimitry-i.blogspot.com.es/2013/01/mononet-how-to-dynamically-load-native.html
 
@@ -83,10 +84,11 @@ namespace ROS2
     }
 
     /// <summary>
-    /// Optional absolute directory prefix prepended directly to the library file name.
+    /// Optional absolute directory path combined with the library file name.
     /// </summary>
     /// <remarks>
-    /// Include the trailing directory separator, for example <c>/opt/ros/jazzy/lib/</c>.
+    /// A trailing directory separator (for example <c>/opt/ros/jazzy/lib/</c>) is optional;
+    /// the loader combines the directory and library file name via <see cref="Path.Combine(string, string)"/>.
     /// If the combined path does not identify an existing library, the loader retries
     /// with the bare file name using the platform default search paths. On Windows, that
     /// retry searches the application directory, the system directory and fully qualified
@@ -497,7 +499,7 @@ namespace ROS2
 
     private static string ApplyAbsolutePath(string absolutePath, string libraryName)
     {
-      return String.IsNullOrEmpty(absolutePath) ? libraryName : absolutePath + libraryName;
+      return String.IsNullOrEmpty(absolutePath) ? libraryName : Path.Combine(absolutePath, libraryName);
     }
 
     void DllLoadUtils.FreeLibrary (IntPtr handle) {
@@ -928,7 +930,7 @@ namespace ROS2
 
     private static string ApplyAbsolutePath(string absolutePath, string libraryName)
     {
-      return String.IsNullOrEmpty(absolutePath) ? libraryName : absolutePath + libraryName;
+      return String.IsNullOrEmpty(absolutePath) ? libraryName : Path.Combine(absolutePath, libraryName);
     }
 
     void DllLoadUtils.FreeLibrary (IntPtr handle) {
@@ -1050,7 +1052,9 @@ namespace ROS2
     }
 
     private IntPtr Load(string libraryFileName, string absolutePath) {
-      string libraryPath = absolutePath + libraryFileName;
+      string libraryPath = String.IsNullOrEmpty(absolutePath)
+        ? libraryFileName
+        : Path.Combine(absolutePath, libraryFileName);
       Ros2csLogger.GetInstance().LogDebug(() => "Loading lib: " + libraryPath);
       IntPtr ptr = dlopen(libraryPath, RTLD_NOW);
       if (ptr == IntPtr.Zero) {
@@ -1159,7 +1163,9 @@ namespace ROS2
     }
 
     private IntPtr Load(string libraryFileName, string absolutePath) {
-      string libraryPath = absolutePath + libraryFileName;
+      string libraryPath = String.IsNullOrEmpty(absolutePath)
+        ? libraryFileName
+        : Path.Combine(absolutePath, libraryFileName);
       Ros2csLogger.GetInstance().LogDebug(() => "Loading lib: " + libraryPath);
       IntPtr ptr = dlopen(libraryPath, RTLD_NOW);
       if (ptr == IntPtr.Zero) {

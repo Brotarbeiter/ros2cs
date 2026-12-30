@@ -75,12 +75,15 @@ class NativeTemplateSafetyTest(unittest.TestCase):
                 self.assertIn("return true;", template)
 
     def test_sequence_reinit_finis_existing_capacity(self):
-        """Message reuse must fini old sequence storage before reinitialization."""
+        """Message reuse must fini old sequence storage and clear metadata before reinitialization."""
         for template_name in ("msg.c.em", "srv.c.em"):
             with self.subTest(template=template_name):
                 template = read_template(template_name)
                 self.assertIn("previous_sequence_capacity", template)
                 self.assertIn("size_changed && previous_sequence_capacity != 0", template)
+                self.assertGreaterEqual(
+                    template.count("Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata."),
+                    2)
 
     def test_indexed_sequence_accessors_reject_out_of_bounds_indices(self):
         """Indexed array/sequence accessors must reject negative and overflow indices."""

@@ -706,5 +706,41 @@ namespace ROS2.Test
 
             Assert.That(exception.Message, Does.Contain("wstring_value"));
         }
+
+        /// <summary>A write failure partway through a sequence must leave the message disposable and reusable.</summary>
+        [Test]
+        public void MidSequenceWriteFailureAllowsSafeDisposeAndRewrite()
+        {
+            using (var element0 = new test_msgs.msg.BasicTypes { Int32_value = 7 })
+            using (var disposedAfterFailure = new test_msgs.msg.UnboundedSequences())
+            {
+                disposedAfterFailure.Basic_types_values = new[] { element0, null };
+                Assert.Throws<NullReferenceException>(() => disposedAfterFailure.WriteNativeMessage());
+            }
+
+            using var firstElement = new test_msgs.msg.BasicTypes { Int32_value = 11 };
+            using var validFirst = new test_msgs.msg.BasicTypes { Int32_value = 19 };
+            using var validSecond = new test_msgs.msg.BasicTypes { Int32_value = 23 };
+            using var reused = new test_msgs.msg.UnboundedSequences();
+
+            reused.Basic_types_values = new[] { firstElement, null };
+            Assert.Throws<NullReferenceException>(() => reused.WriteNativeMessage());
+
+            reused.Basic_types_values = new[] { validFirst, validSecond };
+            reused.String_values = new[] { "first", null };
+            Assert.Throws<InvalidOperationException>(() => reused.WriteNativeMessage());
+
+            reused.String_values = new[] { "first", "second" };
+            Assert.DoesNotThrow(() => reused.WriteNativeMessage());
+
+            reused.Basic_types_values = Array.Empty<test_msgs.msg.BasicTypes>();
+            reused.String_values = Array.Empty<string>();
+            reused.ReadNativeMessage();
+
+            Assert.That(reused.Basic_types_values.Length, Is.EqualTo(2));
+            Assert.That(reused.Basic_types_values[0].Int32_value, Is.EqualTo(19));
+            Assert.That(reused.Basic_types_values[1].Int32_value, Is.EqualTo(23));
+            Assert.That(reused.String_values, Is.EqualTo(new[] { "first", "second" }));
+        }
     }
 }

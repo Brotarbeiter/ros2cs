@@ -599,5 +599,17 @@ namespace ROS2.Test
             Assert.That(bestEffortPublisher.GetSubscriptionCountForTests(), Is.Zero);
             Assert.That(count, Is.Zero);
         }
+
+        [Test]
+        public void TakeMessageOnEmptySubscriptionDoesNotInvokeCallback()
+        {
+            int callbackCount = 0;
+            Subscription<std_msgs.msg.Int32> subscription = node.CreateSubscription<std_msgs.msg.Int32>(
+                "subscription_empty_take_topic",
+                _ => Interlocked.Increment(ref callbackCount));
+
+            Assert.DoesNotThrow(() => subscription.TakeMessage());
+            Assert.That(callbackCount, Is.Zero);
+        }
     }
 }

@@ -14,7 +14,10 @@
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using NUnit.Framework;
+using example_interfaces.srv;
 
 namespace ROS2.Test
 {
@@ -521,6 +524,193 @@ namespace ROS2.Test
             Assert.That(Ros2cs.TryShutdown(out _), Is.EqualTo(NativeReleaseResult.Succeeded));
             Assert.That(Ros2cs.TryShutdown(out Exception error), Is.EqualTo(NativeReleaseResult.AlreadyReleased));
             Assert.That(error, Is.Null);
+        }
+
+        private sealed class NonGeneratedMessage : Message
+        {
+            public bool IsDisposed { get { return false; } }
+            public void Dispose() { }
+        }
+
+        private static void ForceFinalizerSweep()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TriggerFailedNodeCreation()
+        {
+            Assert.Throws<InvalidNodeNameException>(() => Ros2cs.CreateNode("invalid node name"));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TriggerFailedChildEntityInit(INode node)
+        {
+            Assert.Throws<RuntimeError>(() => node.CreatePublisher<std_msgs.msg.Int32>("invalid topic name"));
+            Assert.Throws<RuntimeError>(() => node.CreateSubscription<std_msgs.msg.Int32>("invalid topic name", _ => { }));
+            Assert.Throws<RuntimeError>(() => node.CreateClient<AddTwoInts_Request, AddTwoInts_Response>("invalid topic name"));
+            Assert.Throws<RuntimeError>(() => node.CreateService<AddTwoInts_Request, AddTwoInts_Response>(
+                "invalid topic name",
+                _ => new AddTwoInts_Response()));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TriggerFailedChildEntityTypeSupport(INode node)
+        {
+            Assert.Catch<Exception>(() => node.CreatePublisher<NonGeneratedMessage>("valid_typesupport_fail_topic"));
+            Assert.Catch<Exception>(() => node.CreateSubscription<NonGeneratedMessage>("valid_typesupport_fail_topic", _ => { }));
+            Assert.Catch<Exception>(() => node.CreateClient<NonGeneratedMessage, NonGeneratedMessage>("valid_typesupport_fail_topic"));
+            Assert.Catch<Exception>(() => node.CreateService<NonGeneratedMessage, NonGeneratedMessage>(
+                "valid_typesupport_fail_topic",
+                _ => new NonGeneratedMessage()));
+        }
+
+        [Test]
+        public void FailedNodeCreationDisposesOptionsAndSuppressesFinalizer()
+        {
+            int nodeFiniCalls = 0;
+            int nodeOptionsDisposeCalls = 0;
+            NativeRclInterface.NodeDisposeOptionsType originalDisposeOptions = NativeRclInterface.rclcs_node_dispose_options;
+            NativeLifecycleFaultInjection.Hook = (call, owner) =>
+            {
+                if (call == NativeLifecycleCall.NodeFini)
+                {
+                    Interlocked.Increment(ref nodeFiniCalls);
+                }
+                return NativeLifecycleFault.None;
+            };
+            NativeRclInterface.rclcs_node_dispose_options = options =>
+            {
+                Interlocked.Increment(ref nodeOptionsDisposeCalls);
+                return originalDisposeOptions(options);
+            };
+            try
+            {
+                TriggerFailedNodeCreation();
+                Assert.That(Volatile.Read(ref nodeOptionsDisposeCalls), Is.EqualTo(1));
+
+                ForceFinalizerSweep();
+
+                Assert.That(Volatile.Read(ref nodeFiniCalls), Is.Zero, "failed Node constructor must not run rcl_node_fini in finalizer");
+                Assert.That(Volatile.Read(ref nodeOptionsDisposeCalls), Is.EqualTo(1));
+            }
+            finally
+            {
+                NativeRclInterface.rclcs_node_dispose_options = originalDisposeOptions;
+                NativeLifecycleFaultInjection.Hook = null;
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FailedChildEntityCreationDisposesOptionsAndSuppressesFinalizers(bool failAtNativeInit)
+        {
+            INode node = Ros2cs.CreateNode(
+                failAtNativeInit ? "contract_failed_child_init" : "contract_failed_child_typesupport");
+            int publisherFiniCalls = 0;
+            int subscriptionFiniCalls = 0;
+            int clientFiniCalls = 0;
+            int serviceFiniCalls = 0;
+            int publisherOptionsDisposeCalls = 0;
+            int subscriptionOptionsDisposeCalls = 0;
+            int clientOptionsDisposeCalls = 0;
+            int serviceOptionsDisposeCalls = 0;
+
+            var originalPublisherFini = NativeRcl.rcl_publisher_fini;
+            var originalSubscriptionFini = NativeRcl.rcl_subscription_fini;
+            var originalClientFini = NativeRcl.rcl_client_fini;
+            var originalServiceFini = NativeRcl.rcl_service_fini;
+            var originalPublisherDisposeOptions = NativeRclInterface.rclcs_publisher_dispose_options;
+            var originalSubscriptionDisposeOptions = NativeRclInterface.rclcs_subscription_dispose_options;
+            var originalClientDisposeOptions = NativeRclInterface.rclcs_client_dispose_options;
+            var originalServiceDisposeOptions = NativeRclInterface.rclcs_service_dispose_options;
+
+            NativeRcl.rcl_publisher_fini = (ref rcl_publisher_t publisher, ref rcl_node_t ownerNode) =>
+            {
+                Interlocked.Increment(ref publisherFiniCalls);
+                return originalPublisherFini(ref publisher, ref ownerNode);
+            };
+            NativeRcl.rcl_subscription_fini = (ref rcl_subscription_t subscription, ref rcl_node_t ownerNode) =>
+            {
+                Interlocked.Increment(ref subscriptionFiniCalls);
+                return originalSubscriptionFini(ref subscription, ref ownerNode);
+            };
+            NativeRcl.rcl_client_fini = (ref rcl_client_t client, ref rcl_node_t ownerNode) =>
+            {
+                Interlocked.Increment(ref clientFiniCalls);
+                return originalClientFini(ref client, ref ownerNode);
+            };
+            NativeRcl.rcl_service_fini = (ref rcl_service_t service, ref rcl_node_t ownerNode) =>
+            {
+                Interlocked.Increment(ref serviceFiniCalls);
+                return originalServiceFini(ref service, ref ownerNode);
+            };
+            NativeRclInterface.rclcs_publisher_dispose_options = options =>
+            {
+                Interlocked.Increment(ref publisherOptionsDisposeCalls);
+                originalPublisherDisposeOptions(options);
+            };
+            NativeRclInterface.rclcs_subscription_dispose_options = options =>
+            {
+                Interlocked.Increment(ref subscriptionOptionsDisposeCalls);
+                return originalSubscriptionDisposeOptions(options);
+            };
+            NativeRclInterface.rclcs_client_dispose_options = options =>
+            {
+                Interlocked.Increment(ref clientOptionsDisposeCalls);
+                originalClientDisposeOptions(options);
+            };
+            NativeRclInterface.rclcs_service_dispose_options = options =>
+            {
+                Interlocked.Increment(ref serviceOptionsDisposeCalls);
+                originalServiceDisposeOptions(options);
+            };
+
+            try
+            {
+                if (failAtNativeInit)
+                {
+                    TriggerFailedChildEntityInit(node);
+                }
+                else
+                {
+                    TriggerFailedChildEntityTypeSupport(node);
+                }
+
+                Assert.That(Volatile.Read(ref publisherOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref subscriptionOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref clientOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref serviceOptionsDisposeCalls), Is.EqualTo(1));
+
+                ForceFinalizerSweep();
+
+                Assert.That(Volatile.Read(ref publisherFiniCalls), Is.Zero);
+                Assert.That(Volatile.Read(ref subscriptionFiniCalls), Is.Zero);
+                Assert.That(Volatile.Read(ref clientFiniCalls), Is.Zero);
+                Assert.That(Volatile.Read(ref serviceFiniCalls), Is.Zero);
+                Assert.That(Volatile.Read(ref publisherOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref subscriptionOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref clientOptionsDisposeCalls), Is.EqualTo(1));
+                Assert.That(Volatile.Read(ref serviceOptionsDisposeCalls), Is.EqualTo(1));
+                GC.KeepAlive(node);
+            }
+            finally
+            {
+                NativeRcl.rcl_publisher_fini = originalPublisherFini;
+                NativeRcl.rcl_subscription_fini = originalSubscriptionFini;
+                NativeRcl.rcl_client_fini = originalClientFini;
+                NativeRcl.rcl_service_fini = originalServiceFini;
+                NativeRclInterface.rclcs_publisher_dispose_options = originalPublisherDisposeOptions;
+                NativeRclInterface.rclcs_subscription_dispose_options = originalSubscriptionDisposeOptions;
+                NativeRclInterface.rclcs_client_dispose_options = originalClientDisposeOptions;
+                NativeRclInterface.rclcs_service_dispose_options = originalServiceDisposeOptions;
+                node.Dispose();
+            }
         }
     }
 }

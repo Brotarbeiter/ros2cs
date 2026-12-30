@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-2025
     steps:
       - name: Checkout ros2cs
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -56,7 +56,7 @@ jobs:
 
     steps:
       - name: Checkout ros2cs
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: ros2cs_ws/src/ros2cs
           # No later step pushes or fetches with the token, so do not leave it in .git/config.
@@ -84,7 +84,7 @@ jobs:
           fi
 
       - name: Install .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           # Tests/examples use the current preview SDK line while libraries remain netstandard2.0.
           dotnet-version: 10.0.x
@@ -103,7 +103,7 @@ jobs:
           test "$ROS_DISTRO" = "${{ matrix.distro }}"
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('ros2cs_ws/src/ros2cs/**/*.csproj', 'ros2cs_ws/src/ros2cs/**/*.cmake', 'ros2cs_ws/src/ros2cs/**/*.cs', 'ros2cs_ws/src/ros2cs/**/*.xml') }}
@@ -112,7 +112,7 @@ jobs:
 
       - name: Cache sccache compiler outputs
         if: matrix.sccache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /github/home/.cache/sccache
           key: sccache-${{ runner.os }}-${{ matrix.distro }}-${{ hashFiles(format('ros2cs_ws/src/ros2cs/ros2_{0}.repos', matrix.distro), 'ros2cs_ws/src/ros2cs/**/CMakeLists.txt', 'ros2cs_ws/src/ros2cs/**/*.cmake', 'ros2cs_ws/src/ros2cs/**/package.xml') }}

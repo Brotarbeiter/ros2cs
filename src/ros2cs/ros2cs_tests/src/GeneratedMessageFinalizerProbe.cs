@@ -35,6 +35,24 @@ namespace ROS2.Test
                 CreateLeakedGeneratedNestedSequence();
                 CreateLeakedGeneratedServiceRequest();
                 ForceFinalizerSweep();
+
+                // Repeat across a real Ros2cs lifecycle so post-shutdown finalization is also covered.
+                Ros2cs.Init();
+                try
+                {
+                    CreateLeakedGeneratedString();
+                    CreateLeakedGeneratedDirectNested();
+                    CreateLeakedGeneratedNestedSequence();
+                    CreateLeakedGeneratedServiceRequest();
+                }
+                finally
+                {
+                    if (Ros2cs.Ok())
+                    {
+                        Ros2cs.Shutdown();
+                    }
+                }
+                ForceFinalizerSweep();
                 Console.WriteLine("GENERATED_MESSAGE_FINALIZER_PROBE_PASS");
                 return 0;
             }

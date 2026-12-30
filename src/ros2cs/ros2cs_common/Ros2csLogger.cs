@@ -19,6 +19,7 @@
 // - Added PascalCase callback registration while retaining the legacy method.
 // - Isolated application logger callback exceptions from ros2cs callers.
 // - Made console logging tolerant of headless runtimes without a valid console handle.
+// - Bounded same-thread callback reentrancy to prevent recursive logger callbacks from overflowing the stack.
 
 using System;
 using System.IO;
@@ -47,6 +48,11 @@ namespace ROS2
     // Protects mutable callbacks and console writes.
     private static readonly object LoggerMutex = new object();
     private static volatile LogLevel _logLevel;
+    // Cap same-thread callback recursion so a reentrant application logger cannot overflow the stack,
+    // while still permitting legitimate shallow nesting (such as Shutdown from a log callback).
+    private const int MaxReentrantCallbackDepth = 8;
+    [ThreadStatic]
+    private static int callbackDepth;
 
     /// <summary>Application-provided logging sink invoked with the formatted ros2cs message.</summary>
     public delegate void Callback(object message);
@@ -194,27 +200,39 @@ namespace ROS2
       // Invoke application callbacks outside the console lock so custom loggers cannot block formatting.
       if (callback != null)
       {
-        string callbackMessage = "[ROS2CS] " + message;
-        try
+        if (callbackDepth >= MaxReentrantCallbackDepth)
         {
-          callback.Invoke(callbackMessage);
+          TryWriteConsoleError("[ROS2CS] Logger callback recursion limit reached; dropping reentrant callback invocation.");
         }
-        catch (Exception e)
+        else
         {
-          if (exceptionHandler != null)
+          string callbackMessage = "[ROS2CS] " + message;
+          callbackDepth++;
+          try
           {
-            try
+            callback.Invoke(callbackMessage);
+          }
+          catch (Exception e)
+          {
+            if (exceptionHandler != null)
             {
-              exceptionHandler.Invoke(level, callbackMessage, e);
+              try
+              {
+                exceptionHandler.Invoke(level, callbackMessage, e);
+              }
+              catch (Exception handlerException)
+              {
+                TryWriteConsoleError("[ROS2CS] Logger callback exception handler failed: " + handlerException);
+              }
             }
-            catch (Exception handlerException)
+            else
             {
-              TryWriteConsoleError("[ROS2CS] Logger callback exception handler failed: " + handlerException);
+              TryWriteConsoleError("[ROS2CS] Logger callback failed: " + e);
             }
           }
-          else
+          finally
           {
-            TryWriteConsoleError("[ROS2CS] Logger callback failed: " + e);
+            callbackDepth--;
           }
         }
       }

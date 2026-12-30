@@ -22,6 +22,7 @@
 // - Return a default response when a service callback throws so clients do not hang indefinitely.
 // - Return a default response when the callback's response cannot be written to native memory.
 // - Log response write failures after releasing the service mutex.
+// - Releases native options and suppresses finalization when construction fails.
 
 using System;
 using System.Collections.Generic;
@@ -73,24 +74,24 @@ namespace ROS2
     /// <remarks>Use <see cref="INode.CreateService"/> to construct new Instances</remarks>
     internal Service(string subTopic, Node node, Func<I, O> cb, QualityOfServiceProfile qos = null)
     {
-      callback = cb;
-      this.node = node;
-      topic = subTopic;
-      serviceHandle = NativeRcl.rcl_get_zero_initialized_service();
-
-      using (var qosScope = new QosScope(qos, QosPresetProfile.SERVICES_DEFAULT))
-      {
-        serviceOptions = NativeRclInterface.rclcs_service_create_options(qosScope.Handle);
-        if (serviceOptions == IntPtr.Zero)
-        {
-          throw new RuntimeError("Failed to create service options");
-        }
-      }
-
-      IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<I>();
-
       try
       {
+        callback = cb;
+        this.node = node;
+        topic = subTopic;
+        serviceHandle = NativeRcl.rcl_get_zero_initialized_service();
+
+        using (var qosScope = new QosScope(qos, QosPresetProfile.SERVICES_DEFAULT))
+        {
+          serviceOptions = NativeRclInterface.rclcs_service_create_options(qosScope.Handle);
+          if (serviceOptions == IntPtr.Zero)
+          {
+            throw new RuntimeError("Failed to create service options");
+          }
+        }
+
+        IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<I>();
+
         Utils.CheckReturnEnum(NativeRcl.rcl_service_init(
           ref serviceHandle,
           ref node.nodeHandle,
@@ -100,8 +101,21 @@ namespace ROS2
       }
       catch
       {
-        NativeRclInterface.rclcs_service_dispose_options(serviceOptions);
-        serviceOptions = IntPtr.Zero;
+        // A throwing constructor leaves no initialized native service; release options here and
+        // prevent the finalizer from running rcl_service_fini on an uninitialized handle.
+        disposed = true;
+        GC.SuppressFinalize(this);
+        if (serviceOptions != IntPtr.Zero)
+        {
+          try
+          {
+            NativeRclInterface.rclcs_service_dispose_options(serviceOptions);
+          }
+          finally
+          {
+            serviceOptions = IntPtr.Zero;
+          }
+        }
         throw;
       }
     }

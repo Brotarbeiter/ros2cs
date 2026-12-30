@@ -22,6 +22,7 @@
 // - Finalizes node options before freeing their wrapper allocation.
 // - Surfaced option finalization return codes and guarded null option disposals.
 // - Added node option setter wrappers to avoid managed rcl_node_options_t layout coupling.
+// - Preserved the original rcl error state across rollback cleanup calls in rclcs_init.
 
 #include <rcl/error_handling.h>
 #include <rcl/graph.h>
@@ -64,18 +65,45 @@ int rclcs_init(rcl_context_t *context, rcl_allocator_t allocator)
   ret = rcl_init(0, NULL, &init_options, context);
   if (ret != RCL_RET_OK)
   {
+    const rcl_error_state_t * current_error = rcl_get_error_state();
+    bool had_error = current_error != NULL;
+    rcl_error_state_t saved_error = {0};
+    if (had_error)
+    {
+      saved_error = *current_error;
+      rcl_reset_error();
+    }
     rcl_init_options_fini(&init_options);
+    if (had_error)
+    {
+      rcl_reset_error();
+      rcl_set_error_state(saved_error.message, saved_error.file, (size_t)saved_error.line_number);
+    }
     return (int)ret;
   }
 
   ret = rcl_init_options_fini(&init_options);
   if (ret != RCL_RET_OK)
   {
-    // Treat init-options cleanup failure as init failure and close the already-valid context.
+    // Treat init-options cleanup failure as init failure and close the already-valid context,
+    // preserving the init-options error state if cleanup calls overwrite it.
+    const rcl_error_state_t * current_error = rcl_get_error_state();
+    bool had_error = current_error != NULL;
+    rcl_error_state_t saved_error = {0};
+    if (had_error)
+    {
+      saved_error = *current_error;
+      rcl_reset_error();
+    }
     rcl_shutdown(context);
     rcl_context_fini(context);
+    if (had_error)
+    {
+      rcl_reset_error();
+      rcl_set_error_state(saved_error.message, saved_error.file, (size_t)saved_error.line_number);
+    }
   }
-  return ret;
+  return (int)ret;
 }
 
 ROSIDL_GENERATOR_C_EXPORT

@@ -19,6 +19,7 @@
 // - Restricted construction to node factory methods.
 // - Made disposal state volatile for node/entity visibility.
 // - Logged rejected publishes after releasing the publisher lock.
+// - Releases native options and suppresses finalization when construction fails.
 
 using System;
 using System.Collections.Generic;
@@ -50,23 +51,23 @@ namespace ROS2
     /// <see cref="INode.CreatePublisher"/>
     internal Publisher(string pubTopic, Node node, QualityOfServiceProfile qos = null)
     {
-      topic = pubTopic;
-      this.node = node;
-
-      using (var qosScope = new QosScope(qos, QosPresetProfile.DEFAULT))
-      {
-        publisherOptions = NativeRclInterface.rclcs_publisher_create_options(qosScope.Handle);
-        if (publisherOptions == IntPtr.Zero)
-        {
-          throw new RuntimeError("Failed to create publisher options");
-        }
-      }
-
-      IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<T>();
-
-      publisherHandle = NativeRcl.rcl_get_zero_initialized_publisher();
       try
       {
+        topic = pubTopic;
+        this.node = node;
+
+        using (var qosScope = new QosScope(qos, QosPresetProfile.DEFAULT))
+        {
+          publisherOptions = NativeRclInterface.rclcs_publisher_create_options(qosScope.Handle);
+          if (publisherOptions == IntPtr.Zero)
+          {
+            throw new RuntimeError("Failed to create publisher options");
+          }
+        }
+
+        IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<T>();
+
+        publisherHandle = NativeRcl.rcl_get_zero_initialized_publisher();
         Utils.CheckReturnEnum(NativeRcl.rcl_publisher_init(
                                 ref publisherHandle,
                                 ref node.nodeHandle,
@@ -76,8 +77,21 @@ namespace ROS2
       }
       catch
       {
-        NativeRclInterface.rclcs_publisher_dispose_options(publisherOptions);
-        publisherOptions = IntPtr.Zero;
+        // A throwing constructor leaves no initialized native publisher; release options here and
+        // prevent the finalizer from running rcl_publisher_fini on an uninitialized handle.
+        disposed = true;
+        GC.SuppressFinalize(this);
+        if (publisherOptions != IntPtr.Zero)
+        {
+          try
+          {
+            NativeRclInterface.rclcs_publisher_dispose_options(publisherOptions);
+          }
+          finally
+          {
+            publisherOptions = IntPtr.Zero;
+          }
+        }
         throw;
       }
     }

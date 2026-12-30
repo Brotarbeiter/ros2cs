@@ -6,6 +6,7 @@
 @#  - Audited generated service struct C template metadata for Jazzy generator maintenance.
 @#  - Returned string assignment results so managed writes can reject null or failed assignments.
 @#  - Exchanged long double fields as double with element-wise conversion instead of raw copies.
+@#  - Removed unused service_req template variable and zeroed sequence metadata after Sequence__fini.
 @#######################################################################
 @#######################################################################
 @# EmPy template for generating <srv>_s.c files
@@ -35,7 +36,6 @@ from rosidl_parser.definition import BoundedSequence
 
 @{
 msg_typename = idl_structure_type_to_c_typename(message.structure.namespaced_type)
-service_req = service.namespaced_type.name + "_Request"
 include_path = "/".join(include_parts)
 have_not_included_string = True
 have_not_included_arrays = True
@@ -148,6 +148,10 @@ bool @(msg_typename)_native_write_field_@(member.name)(@(c_bridge_type(member.ty
   {
     // Supports reusing the same native message by releasing the old sequence before reinitializing.
     rosidl_runtime_c__@(get_primitive_sequence_name(member.type.value_type))__Sequence__fini(&ros_message->@(member.name));
+    // Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata.
+    ros_message->@(member.name).data = NULL;
+    ros_message->@(member.name).size = 0;
+    ros_message->@(member.name).capacity = 0;
   }
   if (size_changed)
   {
@@ -345,6 +349,10 @@ bool @(msg_typename)_native_init_sequence_@(member.name)(void *message_handle, i
   if (size_changed && previous_sequence_capacity != 0)
   {
     @(n_type)__Sequence__fini(&ros_message->@(member.name)); // Supports same message reuse.
+    // Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata.
+    ros_message->@(member.name).data = NULL;
+    ros_message->@(member.name).size = 0;
+    ros_message->@(member.name).capacity = 0;
   }
   if (size_changed)
   {

@@ -19,6 +19,7 @@
 // - Added response cleanup and spin callback reentry guard.
 // - Added timeout-capable synchronous calls and removed exception-driven cancellation lookup.
 // - Made disposal state volatile for node/entity visibility.
+// - Releases native options and suppresses finalization when construction fails.
 
 using System;
 using System.Collections;
@@ -93,27 +94,27 @@ namespace ROS2
     /// <remarks>Use <see cref="INode.CreateClient"/> to construct new Instances</remarks>
     internal Client(string pubTopic, Node node, QualityOfServiceProfile qos = null)
     {
-      topic = pubTopic;
-      this.node = node;
-
-      Requests = new Dictionary<long, (TaskCompletionSource<O>, Task<O>)>();
-      RequestSequencesByTask = new Dictionary<Task<O>, long>();
-      PendingRequests = new PendingTasksView(Requests);
-
-      using (var qosScope = new QosScope(qos, QosPresetProfile.SERVICES_DEFAULT))
-      {
-        clientOptions = NativeRclInterface.rclcs_client_create_options(qosScope.Handle);
-        if (clientOptions == IntPtr.Zero)
-        {
-          throw new RuntimeError("Failed to create client options");
-        }
-      }
-
-      IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<I>();
-
-      clientHandle = NativeRcl.rcl_get_zero_initialized_client();
       try
       {
+        topic = pubTopic;
+        this.node = node;
+
+        Requests = new Dictionary<long, (TaskCompletionSource<O>, Task<O>)>();
+        RequestSequencesByTask = new Dictionary<Task<O>, long>();
+        PendingRequests = new PendingTasksView(Requests);
+
+        using (var qosScope = new QosScope(qos, QosPresetProfile.SERVICES_DEFAULT))
+        {
+          clientOptions = NativeRclInterface.rclcs_client_create_options(qosScope.Handle);
+          if (clientOptions == IntPtr.Zero)
+          {
+            throw new RuntimeError("Failed to create client options");
+          }
+        }
+
+        IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<I>();
+
+        clientHandle = NativeRcl.rcl_get_zero_initialized_client();
         Utils.CheckReturnEnum(NativeRcl.rcl_client_init(
                                 ref clientHandle,
                                 ref node.nodeHandle,
@@ -123,8 +124,21 @@ namespace ROS2
       }
       catch
       {
-        NativeRclInterface.rclcs_client_dispose_options(clientOptions);
-        clientOptions = IntPtr.Zero;
+        // A throwing constructor leaves no initialized native client; release options here and
+        // prevent the finalizer from running rcl_client_fini on an uninitialized handle.
+        disposed = true;
+        GC.SuppressFinalize(this);
+        if (clientOptions != IntPtr.Zero)
+        {
+          try
+          {
+            NativeRclInterface.rclcs_client_dispose_options(clientOptions);
+          }
+          finally
+          {
+            clientOptions = IntPtr.Zero;
+          }
+        }
         throw;
       }
     }
