@@ -28,6 +28,7 @@
 // - Published the RMW identifier to the Windows typesupport backend preload on Init.
 // - Kept every Init step after rclcs_init under the rollback.
 // - Logged node creation results only after registration and outside the global lock.
+// - Rejected NaN and infinite spin timeout values in ValidateSpinTimeout.
 
 using System;
 using System.Linq;
@@ -698,7 +699,7 @@ namespace ROS2
 
     private static void ValidateSpinTimeout(double timeoutSec)
     {
-      if (timeoutSec < 0)
+      if (double.IsNaN(timeoutSec) || double.IsInfinity(timeoutSec) || timeoutSec < 0)
       {
         throw new ArgumentOutOfRangeException(nameof(timeoutSec));
       }

@@ -150,13 +150,13 @@ namespace Ros2csSpinBenchmarks
         state.ResetMeasurement();
 
         long wallStart = Stopwatch.GetTimestamp();
-        long cpuStart = Process.GetCurrentProcess().TotalProcessorTime.Ticks;
+        long cpuStart = GetProcessTotalProcessorTimeTicks();
         long allocatedStart = GC.GetAllocatedBytesForCurrentThread();
         RunSpinIterations(node, state, arguments.Iterations);
         DrainMessages(node, state);
         long allocatedEnd = GC.GetAllocatedBytesForCurrentThread();
         long wallTicks = Stopwatch.GetTimestamp() - wallStart;
-        long cpuEnd = Process.GetCurrentProcess().TotalProcessorTime.Ticks;
+        long cpuEnd = GetProcessTotalProcessorTimeTicks();
 
         BenchmarkMetrics metrics = new BenchmarkMetrics();
         long spinCalls = Interlocked.Read(ref state.SpinCalls);
@@ -412,9 +412,16 @@ namespace Ros2csSpinBenchmarks
       return ((long)entityIndex << 32) | (sequence & UInt32.MaxValue);
     }
 
+    private static long GetProcessTotalProcessorTimeTicks()
+    {
+      using Process currentProcess = Process.GetCurrentProcess();
+      return currentProcess.TotalProcessorTime.Ticks;
+    }
+
     private static long GetProcessPrivateMemoryBytes()
     {
-      return Process.GetCurrentProcess().PrivateMemorySize64;
+      using Process currentProcess = Process.GetCurrentProcess();
+      return currentProcess.PrivateMemorySize64;
     }
 
     private static double? Percentile(List<double> values, double percentile)

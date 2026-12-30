@@ -25,15 +25,16 @@ namespace ROS2.Test
     /// </summary>
     internal static class GeneratedMessageFinalizerProbe
     {
-        /// <summary>Create a generated message, drop it without Dispose, force finalizers, and return the process result.</summary>
+        /// <summary>Create leaked generated messages before and across Ros2cs shutdown, then force finalizers.</summary>
         public static int Main(string[] args)
         {
             try
             {
-                CreateLeakedGeneratedString();
-                CreateLeakedGeneratedDirectNested();
-                CreateLeakedGeneratedNestedSequence();
-                CreateLeakedGeneratedServiceRequest();
+                CreatePreInitLeakedMessages();
+                ForceFinalizerSweep();
+
+                // Hold references past Ros2cs.Shutdown() so collection/finalization runs strictly post-shutdown.
+                CreatePostShutdownLeakedMessages();
                 ForceFinalizerSweep();
                 Console.WriteLine("GENERATED_MESSAGE_FINALIZER_PROBE_PASS");
                 return 0;
@@ -45,41 +46,77 @@ namespace ROS2.Test
             }
         }
 
-        /// <summary>Create a generated string message with an allocated native handle, then intentionally leak ownership.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CreateLeakedGeneratedString()
+        private static void CreatePreInitLeakedMessages()
+        {
+            CreateGeneratedString();
+            CreateGeneratedDirectNested();
+            CreateGeneratedNestedSequence();
+            CreateGeneratedServiceRequest();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CreatePostShutdownLeakedMessages()
+        {
+            Ros2cs.Init();
+            object[] leakedMessages = null;
+            try
+            {
+                leakedMessages = new object[]
+                {
+                    CreateGeneratedString(),
+                    CreateGeneratedDirectNested(),
+                    CreateGeneratedNestedSequence(),
+                    CreateGeneratedServiceRequest(),
+                };
+            }
+            finally
+            {
+                if (Ros2cs.Ok())
+                {
+                    Ros2cs.Shutdown();
+                }
+                // Keep all messages rooted until Ros2cs.Shutdown() has completed so they cannot be
+                // finalized before shutdown finishes.
+                GC.KeepAlive(leakedMessages);
+            }
+        }
+
+        /// <summary>Create a generated string message with an allocated native handle.</summary>
+        private static std_msgs.msg.String CreateGeneratedString()
         {
             std_msgs.msg.String msg = new std_msgs.msg.String();
             msg.Data = "generated_message_finalizer_probe";
             msg.WriteNativeMessage();
+            return msg;
         }
 
-        /// <summary>Create a generated message with a direct nested member, then intentionally leak ownership.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CreateLeakedGeneratedDirectNested()
+        /// <summary>Create a generated message with a direct nested member.</summary>
+        private static test_msgs.msg.Nested CreateGeneratedDirectNested()
         {
             test_msgs.msg.Nested msg = new test_msgs.msg.Nested();
             msg.Basic_types_value.Int32_value = 42;
             msg.WriteNativeMessage();
+            return msg;
         }
 
-        /// <summary>Create a generated message with a nested sequence member, then intentionally leak ownership.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CreateLeakedGeneratedNestedSequence()
+        /// <summary>Create a generated message with a nested sequence member.</summary>
+        private static test_msgs.msg.UnboundedSequences CreateGeneratedNestedSequence()
         {
             test_msgs.msg.UnboundedSequences msg = new test_msgs.msg.UnboundedSequences();
             msg.Basic_types_values = new[] { new test_msgs.msg.BasicTypes() };
             msg.Basic_types_values[0].Int32_value = 42;
             msg.WriteNativeMessage();
+            return msg;
         }
 
-        /// <summary>Create a generated service request message, then intentionally leak ownership.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CreateLeakedGeneratedServiceRequest()
+        /// <summary>Create a generated service request message.</summary>
+        private static test_msgs.srv.BasicTypes_Request CreateGeneratedServiceRequest()
         {
             test_msgs.srv.BasicTypes_Request msg = new test_msgs.srv.BasicTypes_Request();
             msg.Int32_value = 42;
             msg.WriteNativeMessage();
+            return msg;
         }
 
         /// <summary>Force finalizers in this child process so native crashes do not kill the NUnit runner.</summary>

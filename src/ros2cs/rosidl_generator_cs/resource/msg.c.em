@@ -6,6 +6,7 @@
 @#  - Audited generated message struct C template metadata for Jazzy generator maintenance.
 @#  - Returned string assignment results so managed writes can reject null or failed assignments.
 @#  - Exchanged long double fields as double with element-wise conversion instead of raw copies.
+@#  - Zeroed sequence metadata immediately after Sequence__fini before reinitialization.
 @#######################################################################
 @#######################################################################
 @# EmPy template for generating <msg>_s.c files
@@ -145,6 +146,10 @@ bool @(msg_typename)_native_write_field_@(member.name)(@(c_bridge_type(member.ty
   {
     // Supports reusing the same native message by releasing the old sequence before reinitializing.
     rosidl_runtime_c__@(get_primitive_sequence_name(member.type.value_type))__Sequence__fini(&ros_message->@(member.name));
+    // Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata.
+    ros_message->@(member.name).data = NULL;
+    ros_message->@(member.name).size = 0;
+    ros_message->@(member.name).capacity = 0;
   }
   if (size_changed)
   {
@@ -344,6 +349,10 @@ bool @(msg_typename)_native_init_sequence_@(member.name)(void *message_handle, i
   if (size_changed && previous_sequence_capacity != 0)
   {
     @(n_type)__Sequence__fini(&ros_message->@(member.name)); // Supports same message reuse.
+    // Clear sequence fields defensively so a failed Sequence__init never leaves stale metadata.
+    ros_message->@(member.name).data = NULL;
+    ros_message->@(member.name).size = 0;
+    ros_message->@(member.name).capacity = 0;
   }
   if (size_changed)
   {

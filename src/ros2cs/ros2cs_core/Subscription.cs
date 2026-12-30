@@ -18,6 +18,7 @@
 // - Added safe message disposal and take-failure handling.
 // - Propagates native subscription option finalization failures during explicit disposal.
 // - Made disposal state volatile for node/entity visibility.
+// - Releases native options and suppresses finalization when construction fails.
 
 using System;
 using System.Collections.Generic;
@@ -135,24 +136,24 @@ namespace ROS2
     /// <see cref="INode.CreateSubscription"/>
     internal Subscription(string subTopic, Node node, Action<T> cb, QualityOfServiceProfile qos = null)
     {
-      callback = cb;
-      this.node = node;
-      topic = subTopic;
-      subscriptionHandle = NativeRcl.rcl_get_zero_initialized_subscription();
-
-      using (var qosScope = new QosScope(qos, QosPresetProfile.DEFAULT))
-      {
-        subscriptionOptions = NativeRclInterface.rclcs_subscription_create_options(qosScope.Handle);
-        if (subscriptionOptions == IntPtr.Zero)
-        {
-          throw new RuntimeError("Failed to create subscription options");
-        }
-      }
-
-      IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<T>();
-
       try
       {
+        callback = cb;
+        this.node = node;
+        topic = subTopic;
+        subscriptionHandle = NativeRcl.rcl_get_zero_initialized_subscription();
+
+        using (var qosScope = new QosScope(qos, QosPresetProfile.DEFAULT))
+        {
+          subscriptionOptions = NativeRclInterface.rclcs_subscription_create_options(qosScope.Handle);
+          if (subscriptionOptions == IntPtr.Zero)
+          {
+            throw new RuntimeError("Failed to create subscription options");
+          }
+        }
+
+        IntPtr typeSupportHandle = MessageTypeSupportHelper.GetTypeSupportHandle<T>();
+
         Utils.CheckReturnEnum(NativeRcl.rcl_subscription_init(
           ref subscriptionHandle,
           ref node.nodeHandle,
@@ -162,6 +163,15 @@ namespace ROS2
       }
       catch (Exception initException)
       {
+        // A throwing constructor leaves no initialized native subscription; release options here and
+        // prevent the finalizer from running rcl_subscription_fini on an uninitialized handle.
+        disposed = true;
+        GC.SuppressFinalize(this);
+        if (subscriptionOptions == IntPtr.Zero)
+        {
+          throw;
+        }
+
         List<Exception> exceptions = new List<Exception> { initException };
         try
         {
@@ -175,8 +185,11 @@ namespace ROS2
         {
           subscriptionOptions = IntPtr.Zero;
         }
+        if (exceptions.Count == 1)
+        {
+          throw;
+        }
         Utils.ThrowCollectedExceptions(exceptions);
-        throw;
       }
     }
 

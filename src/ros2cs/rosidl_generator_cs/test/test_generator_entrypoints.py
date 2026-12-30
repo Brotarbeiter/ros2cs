@@ -132,6 +132,19 @@ class GeneratorCMakeContractTest(unittest.TestCase):
         self.assertNotIn('${_base_msg_name}__${_typesupport_impl}', cmake_source)
         self.assertNotIn('${_base_srv_name}__${_typesupport_impl}', cmake_source)
 
+    def test_all_resource_templates_are_listed_in_target_dependencies(self):
+        """Every .em template in resource/ must appear in CMake target_dependencies for rebuilds."""
+        cmake_source = (
+            PACKAGE_ROOT / "cmake" / "rosidl_generator_cs_generate_interfaces.cmake").read_text()
+        template_names = sorted(
+            path.name for path in (PACKAGE_ROOT / "resource").glob("*.em"))
+
+        self.assertTrue(template_names, "expected .em templates in resource/")
+        for template_name in template_names:
+            self.assertIn(
+                f'"${{rosidl_generator_cs_TEMPLATE_DIR}}/{template_name}"',
+                cmake_source)
+
 
 class CleanGenerateWrapperTest(unittest.TestCase):
     def test_clean_generate_reports_missing_outputs_file(self):

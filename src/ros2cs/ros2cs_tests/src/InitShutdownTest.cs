@@ -155,6 +155,24 @@ namespace ROS2.Test
             Assert.Throws<ArgumentOutOfRangeException>(() => Ros2cs.Spin(node, -1.0));
         }
 
+        [TestCase(double.NaN)]
+        [TestCase(double.PositiveInfinity)]
+        [TestCase(double.NegativeInfinity)]
+        public void SpinRejectsNonFiniteTimeout(double invalidTimeout)
+        {
+            Ros2cs.Init();
+            var node = Ros2cs.CreateNode("non_finite_spin_timeout_node");
+            var nodes = new System.Collections.Generic.List<INode> { node };
+            node.CreateSubscription<std_msgs.msg.Int32>(
+                "non_finite_spin_timeout_topic",
+                _ => { });
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => Ros2cs.SpinOnce(node, invalidTimeout));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Ros2cs.Spin(node, invalidTimeout));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Ros2cs.SpinOnce(nodes, invalidTimeout));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Ros2cs.Spin(nodes, invalidTimeout));
+        }
+
         [Test]
         public void ShutdownDuringActiveSpinOnceDoesNotThrow()
         {

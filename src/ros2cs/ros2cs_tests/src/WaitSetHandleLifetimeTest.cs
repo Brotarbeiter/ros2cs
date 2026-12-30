@@ -184,6 +184,35 @@ namespace ROS2.Test
         }
 
         [Test]
+        public void WaitTimeoutDispatchesNoCallbacks()
+        {
+            Ros2cs.Init();
+            INode node = null;
+            try
+            {
+                Assume.That(Ros2cs.ActiveSpinModeForTests, Is.EqualTo("wait-set"));
+                node = Ros2cs.CreateNode("waitset_timeout_no_callback_node");
+                int callbackCount = 0;
+                var subscription = node.CreateSubscription<std_msgs.msg.Int32>(
+                    "waitset_timeout_idle_topic",
+                    _ => Interlocked.Increment(ref callbackCount));
+
+                WaitSet waitSet = Ros2cs.GetWaitSetForTests();
+                waitSet.Resize(1, 0, 0);
+                Assert.That(waitSet.TryAddSubscription(subscription, out _), Is.EqualTo(AddResult.SUCCESS));
+                Assert.That(waitSet.Wait(TimeSpan.FromMilliseconds(10)), Is.False);
+
+                Assert.That(Ros2cs.SpinOnce(node, 0.01), Is.True);
+                Assert.That(callbackCount, Is.Zero);
+            }
+            finally
+            {
+                node?.Dispose();
+                Ros2cs.Shutdown();
+            }
+        }
+
+        [Test]
         public void RegisteredClientAndServiceUseStableStorageAddresses()
         {
             Ros2cs.Init();

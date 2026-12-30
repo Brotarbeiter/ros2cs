@@ -24,6 +24,7 @@
 // - Added opt-in node options while keeping default creation behavior unchanged.
 // - Reports native release outcomes through TryDispose; a failed release is terminal and never repeated.
 // - Moved the "Node initialized" log out of the constructor so it runs after registration.
+// - Suppresses finalization and marks the node disposed when construction fails.
 
 using System;
 using System.Diagnostics;
@@ -87,25 +88,25 @@ namespace ROS2
     /// <param name="options"> managed node options applied to native defaults before rcl_node_init </param>
     internal Node(string nodeName, ref rcl_context_t context, NodeOptions options)
     {
-      if (options == null)
-      {
-        throw new ArgumentNullException(nameof(options));
-      }
-      name = nodeName;
-      string nodeNamespace = "/";
-      subscriptions = new HashSet<ISubscriptionBase>();
-      publishers = new HashSet<IPublisherBase>();
-      clients = new HashSet<IClientBase>();
-      services = new HashSet<IServiceBase>();
-
-      nodeHandle = NativeRcl.rcl_get_zero_initialized_node();
-      defaultNodeOptions = NativeRclInterface.rclcs_node_create_default_options();
-      if (defaultNodeOptions == IntPtr.Zero)
-      {
-        throw new RuntimeError("Failed to create node options");
-      }
       try
       {
+        if (options == null)
+        {
+          throw new ArgumentNullException(nameof(options));
+        }
+        name = nodeName;
+        string nodeNamespace = "/";
+        subscriptions = new HashSet<ISubscriptionBase>();
+        publishers = new HashSet<IPublisherBase>();
+        clients = new HashSet<IClientBase>();
+        services = new HashSet<IServiceBase>();
+
+        nodeHandle = NativeRcl.rcl_get_zero_initialized_node();
+        defaultNodeOptions = NativeRclInterface.rclcs_node_create_default_options();
+        if (defaultNodeOptions == IntPtr.Zero)
+        {
+          throw new RuntimeError("Failed to create node options");
+        }
         Utils.CheckReturnEnum(NativeRclInterface.rclcs_node_options_set_enable_rosout(
           defaultNodeOptions,
           options.EnableRosout));
@@ -113,6 +114,15 @@ namespace ROS2
       }
       catch (Exception initException)
       {
+        // A throwing constructor leaves no initialized native node; release options here and
+        // prevent the finalizer from running rcl_node_fini on an uninitialized handle.
+        disposed = true;
+        GC.SuppressFinalize(this);
+        if (defaultNodeOptions == IntPtr.Zero)
+        {
+          throw;
+        }
+
         List<Exception> exceptions = new List<Exception> { initException };
         try
         {
@@ -125,6 +135,10 @@ namespace ROS2
         finally
         {
           defaultNodeOptions = IntPtr.Zero;
+        }
+        if (exceptions.Count == 1)
+        {
+          throw;
         }
         Utils.ThrowCollectedExceptions(exceptions);
       }
