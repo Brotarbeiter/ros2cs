@@ -11,6 +11,21 @@ permissions:
   contents: read
 
 jobs:
+  code-line-limit:
+    name: Code and script line limit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout ros2cs
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test line-limit checker
+        run: python3 -B -m unittest scripts/test_check_file_line_limit.py
+
+      - name: Enforce 500-line limit on code and script files
+        run: python3 -B scripts/check_file_line_limit.py --max-lines 500
+
   windows-openssl-resolver:
     name: Windows standalone OpenSSL resolver
     runs-on: windows-2025
