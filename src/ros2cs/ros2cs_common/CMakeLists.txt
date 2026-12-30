@@ -33,7 +33,12 @@ find_package(DotNETExtra REQUIRED)
 
 set(CS_INTERFACES
   Message.cs
-  DllLoadUtils.cs
+  loader/GlobalVariables.cs
+  loader/DllLoadUtils.cs
+  loader/DllLoadUtilsUWP.cs
+  loader/DllLoadUtilsWindowsDesktop.cs
+  loader/DllLoadUtilsWindowsDesktop.Paths.cs
+  loader/DllLoadUtilsUnix.cs
   Exceptions.cs
   Ros2csLogger.cs
   MessageInternals.cs
