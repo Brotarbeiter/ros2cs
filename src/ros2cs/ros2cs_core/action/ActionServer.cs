@@ -115,7 +115,7 @@ namespace ROS2
     private const int MaxGoalsPerBatch = 64;
     private const int MaxEventsPerDirectDrain = 32;
 
-    private readonly TAction actionDef = new TAction();
+    private readonly TAction actionDef;
     private readonly Node node;
     private readonly Func<ActionUuid, TGoal, ActionGoalResponse> goalCallback;
     private readonly Action<ServerGoalHandle<TAction, TGoal, TResult, TFeedback>> executeCallback;
@@ -173,6 +173,7 @@ namespace ROS2
       long timeoutNs = ConvertResultTimeoutToNanoseconds(resultTimeout);
       try
       {
+        actionDef = new TAction();
         rcl_allocator_t allocator = NativeRcl.rcutils_get_default_allocator();
         clockHandle = NativeRclInterface.rclcs_ros_clock_create(ref allocator);
         if (clockHandle == IntPtr.Zero)

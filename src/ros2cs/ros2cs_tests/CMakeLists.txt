@@ -99,6 +99,7 @@ if(BUILD_TESTING)
   set(TESTS_SRC
     src/AssemblyInfo.cs
     src/action/ActionTest.cs
+    src/action/ActionTest.CtorSafety.cs
     src/action/ActionTest.LifecycleAndFeedback.cs
     src/action/ActionTest.ReviewFollowups.cs
     src/ClockTest.cs

@@ -224,10 +224,19 @@ namespace ROS2
       return callbacks;
     }
 
+    // Terminal goals drain at most MaxTerminalDrainBatches bounded batches (64 messages / 5 ms each)
+    // so sustained feedback floods cannot starve execution or retain callbacks indefinitely.
+    // If a large backlog still remains after the cap, the callback is retired and a warning is logged.
     private bool RetireTerminalGoalLocked(ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty)
     {
       if (drainReachedEmpty || tracked.TerminalDrainBatches >= MaxTerminalDrainBatches)
       {
+        if (!drainReachedEmpty)
+        {
+          Ros2csLogger.GetInstance().LogWarning(
+            "ActionClient retiring terminal goal " + id.ToHexString() +
+            " after " + MaxTerminalDrainBatches + " bounded feedback drain batches; remaining queued feedback may be dropped.");
+        }
         tracked.FeedbackCallback = null;
         trackedGoals.Remove(id);
         return false;
@@ -254,6 +263,9 @@ namespace ROS2
               stillPending = true;
               continue;
             }
+            Ros2csLogger.GetInstance().LogWarning(
+              "ActionClient retiring terminal goal " + pair.Key.ToHexString() +
+              " after " + MaxTerminalDrainBatches + " bounded feedback drain batches; remaining queued feedback may be dropped.");
           }
           pair.Value.FeedbackCallback = null;
           if (toRemove == null) { toRemove = new List<ActionUuid>(); }
