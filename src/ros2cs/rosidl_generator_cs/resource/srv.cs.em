@@ -69,7 +69,10 @@ namespace @(ns)
 /// <summary>Generated managed wrapper for a @(package_name)/@(include_parts[1])/@(service_class) service request or response message.</summary>
 /// <remarks>
 /// Owns its lazily-created native message handle. Handle-taking read/write overloads borrow external
-/// native handles and do not assume ownership of them.
+/// native handles and do not assume ownership of them. Nested message elements allocated by
+/// <c>ReadNativeMessage</c> remain owned by this instance (disposed when displaced on a subsequent
+/// read for fixed-size arrays, or on reallocation/disposal for sequences); copy them if they must
+/// outlive this message or be assigned to another message.
 /// </remarks>
 public class @(message_class) : @(internals_interface), @(parent_interface)
 {
@@ -856,6 +859,10 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
       for (int i = 0; i < @(get_field_name(member.type, member.name, message_class)).Length; ++i)
       {
 @[    if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+        if (@(get_field_name(member.type, member.name, message_class))[i] == null)
+        {
+          throw new InvalidOperationException("Message field @(member.name)[" + i + "] cannot be null");
+        }
         IntPtr innerHandle = native_get_nested_message_handle_@(member.name)(handle, i);
         @(get_field_name(member.type, member.name, message_class))[i].WriteNativeMessage(innerHandle);
 @[    elif isinstance(member.type.value_type, AbstractString)]@

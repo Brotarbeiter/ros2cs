@@ -261,7 +261,9 @@ namespace ROS2.Test
             using (var disposedAfterFailure = new test_msgs.msg.UnboundedSequences())
             {
                 disposedAfterFailure.Basic_types_values = new[] { element0, null };
-                Assert.Throws<NullReferenceException>(() => disposedAfterFailure.WriteNativeMessage());
+                Assert.That(
+                    Assert.Throws<InvalidOperationException>(() => disposedAfterFailure.WriteNativeMessage()).Message,
+                    Does.Contain("basic_types_values[1]").And.Contain("null"));
             }
 
             using var firstElement = new test_msgs.msg.BasicTypes { Int32_value = 11 };
@@ -270,7 +272,9 @@ namespace ROS2.Test
             using var reused = new test_msgs.msg.UnboundedSequences();
 
             reused.Basic_types_values = new[] { firstElement, null };
-            Assert.Throws<NullReferenceException>(() => reused.WriteNativeMessage());
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => reused.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[1]").And.Contain("null"));
 
             reused.Basic_types_values = new[] { validFirst, validSecond };
             reused.String_values = new[] { "first", null };
@@ -442,6 +446,31 @@ namespace ROS2.Test
             Assert.That(caller0.IsDisposed, Is.False);
             Assert.That(caller1.IsDisposed, Is.False);
             Assert.That(caller2.IsDisposed, Is.False);
+        }
+
+        /// <summary>Null nested elements in fixed-size arrays fail with field and index on both msg and srv.</summary>
+        [Test]
+        public void NullNestedElementInFixedArrayReportsFieldName()
+        {
+            using var msg = new test_msgs.msg.Arrays();
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[0]").And.Contain("null"));
+
+            using var req = new test_msgs.srv.Arrays_Request();
+            req.Basic_types_values = new test_msgs.msg.BasicTypes[3];
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => req.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[0]").And.Contain("null"));
+            req.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                null,
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => req.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[1]").And.Contain("null"));
         }
     }
 }

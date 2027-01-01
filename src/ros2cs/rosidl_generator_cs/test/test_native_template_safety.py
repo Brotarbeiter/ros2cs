@@ -232,6 +232,8 @@ class NativeTemplateSafetyTest(unittest.TestCase):
                 self.assertIn(".Length != @(member.type.size)", template)
                 self.assertIn("_owned_array_elements_@(member.name)", template)
                 self.assertIn("DisposeReplacedOwnedElements(", template)
+                self.assertIn('throw new InvalidOperationException("Message field @(member.name)[" + i + "] cannot be null");', template)
+                self.assertIn("remain owned by this instance", template)
 
     def test_generated_csharp_templates_guard_fixed_array_size_and_pointcloud_overflow(self):
         """Generated fixed-array and PointCloud2 paths must keep size guards."""
