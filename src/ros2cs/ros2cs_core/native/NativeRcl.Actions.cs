@@ -173,6 +173,11 @@ namespace ROS2
     internal static readonly FreeBufferType rclcs_action_free_buffer = LoadBridge<FreeBufferType>("rclcs_action_free_buffer");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int GetReturnCodeType();
+    internal static readonly GetReturnCodeType rclcs_action_ret_client_take_failed = LoadBridge<GetReturnCodeType>("rclcs_action_ret_client_take_failed");
+    internal static readonly GetReturnCodeType rclcs_action_ret_server_take_failed = LoadBridge<GetReturnCodeType>("rclcs_action_ret_server_take_failed");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int TakeCancelRespType(ref rcl_action_client_t client, ref rcl_rmw_request_id_t header, out sbyte returnCode, out IntPtr outGoalIds, out IntPtr outStampsSec, out IntPtr outStampsNanosec, out UIntPtr outCount);
     internal static readonly TakeCancelRespType rclcs_action_take_cancel_response = LoadBridge<TakeCancelRespType>("rclcs_action_take_cancel_response");
 

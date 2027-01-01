@@ -31,20 +31,12 @@ namespace ROS2
     private IntPtr impl;
   }
 
-  /// <summary>Return codes defined in rcl_action/types.h (kept separate from RCLReturnEnum to avoid 2000/2001 collisions).</summary>
+  /// <summary>Return codes resolved from the active ROS 2 distro headers (2xxx on Humble/Jazzy, 4xxx on Lyrical).</summary>
   internal static class RclActionRet
   {
     internal const int Ok = 0;
-    internal const int Timeout = 2;
-    internal const int NameInvalid = 2000;
-    internal const int GoalAccepted = 2100;
-    internal const int GoalRejected = 2101;
-    internal const int ClientInvalid = 2102;
-    internal const int ClientTakeFailed = 2103;
-    internal const int ServerInvalid = 2200;
-    internal const int ServerTakeFailed = 2201;
-    internal const int GoalHandleInvalid = 2300;
-    internal const int GoalEventInvalid = 2301;
+    internal static readonly int ClientTakeFailed = NativeRclActions.rclcs_action_ret_client_take_failed();
+    internal static readonly int ServerTakeFailed = NativeRclActions.rclcs_action_ret_server_take_failed();
   }
 
   /// <summary>Mirrors rcl_action_goal_event_t enum values.</summary>

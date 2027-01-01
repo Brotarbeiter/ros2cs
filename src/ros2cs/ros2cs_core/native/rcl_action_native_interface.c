@@ -40,6 +40,19 @@ void rclcs_action_free_buffer(void * buffer)
   free(buffer);
 }
 
+// Resolve distro-specific return codes at compile time (2103/2201 on Humble/Jazzy, 4103/4201 on Lyrical).
+ROS2CS_ACTION_EXPORT
+int rclcs_action_ret_client_take_failed(void)
+{
+  return (int)RCL_RET_ACTION_CLIENT_TAKE_FAILED;
+}
+
+ROS2CS_ACTION_EXPORT
+int rclcs_action_ret_server_take_failed(void)
+{
+  return (int)RCL_RET_ACTION_SERVER_TAKE_FAILED;
+}
+
 ROS2CS_ACTION_EXPORT
 rcl_action_client_options_t * rclcs_action_client_create_options(
   const rmw_qos_profile_t * goal_service_qos,
