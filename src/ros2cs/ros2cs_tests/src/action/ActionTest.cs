@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
-using System.Threading.Tasks;
 using NUnit.Framework;
 using ROS2;
 using example_interfaces.action;
@@ -24,7 +23,7 @@ using example_interfaces.action;
 namespace ROS2Test
 {
   [TestFixture]
-  public class ActionTest
+  public partial class ActionTest
   {
     private const int SpinTimeoutMs = 15000;
 
@@ -155,7 +154,7 @@ namespace ROS2Test
           Assert.That(secondResult.Result.Sequence, Is.EqualTo(new[] { 0, 1, 1, 2, 3, 5 }));
           lock (feedbackSnapshots)
           {
-            Assert.That(feedbackSnapshots.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(feedbackSnapshots.Count, Is.EqualTo(4));
           }
 
           var rejectTask = client.SendGoalAsync(new Fibonacci_Goal { Order = -1 });
@@ -259,66 +258,6 @@ namespace ROS2Test
             missingClient.Dispose();
             Assert.Throws<ObjectDisposedException>(() => pendingOnDispose.GetAwaiter().GetResult());
           }
-        }
-      }
-      finally
-      {
-        if (Ros2cs.Ok())
-        {
-          Ros2cs.Shutdown();
-        }
-      }
-    }
-
-    [Test]
-    public void ExpiredGoalIsReclaimedAfterResultTimeout()
-    {
-      if (!Ros2cs.Ok())
-      {
-        Ros2cs.Init();
-      }
-      try
-      {
-        string actionName = "/ros2cs_action_expire_" + Guid.NewGuid().ToString("N");
-        using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_exp_server_" + Guid.NewGuid().ToString("N")))
-        using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_exp_client_" + Guid.NewGuid().ToString("N")))
-        {
-          serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
-            actionName,
-            (id, goal) => ActionGoalResponse.AcceptAndExecute,
-            handle => handle.Succeed(new Fibonacci_Result { Sequence = new[] { 0, 1 } }),
-            resultTimeout: TimeSpan.FromMilliseconds(200));
-
-          var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
-          var nodes = new List<INode> { serverNode, clientNode };
-          Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
-
-          var goalTask = client.SendGoalAsync(new Fibonacci_Goal { Order = 1 });
-          SpinUntil(nodes, () => goalTask.IsCompleted, "expire test goal accepted");
-          var goalHandle = goalTask.GetAwaiter().GetResult();
-          var resultTask = goalHandle.GetResultAsync();
-          SpinUntil(nodes, () => resultTask.IsCompleted, "expire test result");
-          Assert.That(resultTask.GetAwaiter().GetResult().Status, Is.EqualTo(ActionGoalStatus.Succeeded));
-
-          // Pump executor past resultTimeout so rcl_action_expire_goals removes the terminal goal.
-          var deadline = Stopwatch.StartNew();
-          ActionGoalStatus statusAfterExpire = ActionGoalStatus.Succeeded;
-          while (deadline.ElapsedMilliseconds < 5000)
-          {
-            Ros2cs.SpinOnce(nodes, 0.05);
-            if (deadline.ElapsedMilliseconds < 350)
-            {
-              continue;
-            }
-            var probeTask = client.SendGetResultAsync(goalHandle.GoalId);
-            SpinUntil(nodes, () => probeTask.IsCompleted, "expire probe result");
-            statusAfterExpire = probeTask.GetAwaiter().GetResult().Status;
-            if (statusAfterExpire == ActionGoalStatus.Unknown)
-            {
-              break;
-            }
-          }
-          Assert.That(statusAfterExpire, Is.EqualTo(ActionGoalStatus.Unknown));
         }
       }
       finally

@@ -22,6 +22,14 @@ namespace ROS2
 {
   public partial class ActionServer<TAction, TGoal, TResult, TFeedback>
   {
+    private static void LogIfFailed(string operation, int ret)
+    {
+      if (ret != RclActionRet.Ok)
+      {
+        Ros2csLogger.GetInstance().LogError("ActionServer " + operation + " failed with rcl ret " + ret);
+      }
+    }
+
     internal void PublishFeedback(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle, TFeedback feedback)
     {
       using (Message msg = actionDef.CreateFeedbackMessage())
@@ -83,14 +91,16 @@ namespace ROS2
           {
             Ros2csLogger.GetInstance().LogError("ActionServer notify_goal_done failed: " + notifyRet);
           }
-          _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+          LogIfFailed("publish_status", NativeRclActions.rclcs_action_publish_status(ref serverHandle));
           if (handle.ResultWaiters.Count > 0)
           {
             foreach (var item in handle.ResultWaiters)
             {
               var header = item;
-              _ = NativeRclActions.rcl_action_send_result_response(
-                ref serverHandle, ref header, responseInternals.Handle);
+              LogIfFailed(
+                "send_result_response",
+                NativeRclActions.rcl_action_send_result_response(
+                  ref serverHandle, ref header, responseInternals.Handle));
             }
             handle.ResultWaiters.Clear();
           }
@@ -147,6 +157,10 @@ namespace ROS2
 
     private void ExpireGoals()
     {
+      if (neverExpireResults)
+      {
+        return;
+      }
       byte[] expiredIds = new byte[MaxGoalsPerBatch * 16];
       lock (mutex)
       {
@@ -243,27 +257,42 @@ namespace ROS2
             actionDef.WriteSendGoalResponse(resp, accepted, sec, nanosec);
             var internals = (MessageInternals)resp;
             internals.WriteNativeMessage();
-            _ = NativeRclActions.rcl_action_send_goal_response(ref serverHandle, ref header, internals.Handle);
+            LogIfFailed(
+              "send_goal_response",
+              NativeRclActions.rcl_action_send_goal_response(ref serverHandle, ref header, internals.Handle));
           }
           if (accepted)
           {
-            _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+            LogIfFailed("publish_status", NativeRclActions.rclcs_action_publish_status(ref serverHandle));
           }
         }
 
-        if (accepted && executeCallback != null)
+        if (accepted && (executeAsyncCallback != null || executeCallback != null))
         {
           var captured = handle;
-          Task.Run(() => RunExecuteCallback(captured));
+          Task.Run(() => RunExecuteCallbackAsync(captured));
         }
       }
     }
 
-    private void RunExecuteCallback(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle)
+    private async Task RunExecuteCallbackAsync(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle)
     {
       try
       {
-        executeCallback(handle);
+        if (executeAsyncCallback != null)
+        {
+          await executeAsyncCallback(handle).ConfigureAwait(false);
+        }
+        else if (executeCallback != null)
+        {
+          executeCallback(handle);
+        }
+        if (handle.IsActive)
+        {
+          Ros2csLogger.GetInstance().LogWarning(
+            "ActionServer execute callback returned without terminating goal " + handle.GoalId + "; aborting goal.");
+          handle.Abort(new TResult());
+        }
       }
       catch (Exception e)
       {
@@ -375,7 +404,7 @@ namespace ROS2
           if (actuallyCanceled.Count > 0)
           {
             returnCode = (sbyte)ActionCancelErrorCode.None;
-            _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+            LogIfFailed("publish_status", NativeRclActions.rclcs_action_publish_status(ref serverHandle));
           }
           else if (callbackAccepted.Count > 0)
           {
@@ -386,9 +415,11 @@ namespace ROS2
           {
             returnCode = (sbyte)ActionCancelErrorCode.Rejected;
           }
-          _ = NativeRclActions.rclcs_action_send_cancel_response(
-            ref serverHandle, ref header, returnCode,
-            acceptedIds, acceptedSecs, acceptedNsecs, (UIntPtr)actuallyCanceled.Count);
+          LogIfFailed(
+            "send_cancel_response",
+            NativeRclActions.rclcs_action_send_cancel_response(
+              ref serverHandle, ref header, returnCode,
+              acceptedIds, acceptedSecs, acceptedNsecs, (UIntPtr)actuallyCanceled.Count));
         }
       }
     }
@@ -418,8 +449,10 @@ namespace ROS2
             else if (handle.TerminalResultResponse != null)
             {
               var responseInternals = (MessageInternals)handle.TerminalResultResponse;
-              _ = NativeRclActions.rcl_action_send_result_response(
-                ref serverHandle, ref header, responseInternals.Handle);
+              LogIfFailed(
+                "send_result_response",
+                NativeRclActions.rcl_action_send_result_response(
+                  ref serverHandle, ref header, responseInternals.Handle));
             }
             else
             {
@@ -443,7 +476,9 @@ namespace ROS2
         lock (mutex)
         {
           if (disposed) { return; }
-          _ = NativeRclActions.rcl_action_send_result_response(ref serverHandle, ref header, internals.Handle);
+          LogIfFailed(
+            "send_result_response",
+            NativeRclActions.rcl_action_send_result_response(ref serverHandle, ref header, internals.Handle));
         }
       }
     }

@@ -134,8 +134,9 @@ namespace ROS2
     void IActionClientSpinTarget.ProcessReadyEvents(ActionClientReadyState ready)
     {
       if (ready.GoalResponseReady) { TakeGoalResponses(); }
-      // Drain feedback before terminal status or result responses retire the goal's callback.
-      if (ready.FeedbackReady) { TakeFeedbacks(); }
+      // Drain feedback before terminal status or result responses retire callbacks, even if
+      // rcl_wait flagged only status or result ready in this snapshot.
+      if (ready.FeedbackReady || ready.StatusReady || ready.ResultResponseReady) { TakeFeedbacks(); }
       if (ready.StatusReady) { TakeStatuses(); }
       if (ready.CancelResponseReady) { TakeCancelResponses(); }
       if (ready.ResultResponseReady) { TakeResultResponses(); }
@@ -182,10 +183,47 @@ namespace ROS2
       }
     }
 
+    private List<Action> DrainQueuedFeedbacksLocked()
+    {
+      List<Action> callbacks = null;
+      while (!disposed)
+      {
+        Action<TFeedback> cb = null;
+        TFeedback fb = default(TFeedback);
+        using (Message msg = actionDef.CreateFeedbackMessage())
+        {
+          var internals = (MessageInternals)msg;
+          int ret = NativeRclActions.rcl_action_take_feedback(ref clientHandle, internals.Handle);
+          if (ret == RclActionRet.ClientTakeFailed) { break; }
+          if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+          internals.ReadNativeMessage();
+          actionDef.ReadFeedbackMessage(msg, out byte[] rawId, out fb);
+          ActionUuid id = ActionUuid.FromBytes(rawId);
+          if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
+          {
+            cb = tracked.FeedbackCallback;
+          }
+        }
+        if (cb != null)
+        {
+          if (callbacks == null) { callbacks = new List<Action>(); }
+          var capturedCb = cb;
+          var capturedFb = fb;
+          callbacks.Add(() =>
+          {
+            try { capturedCb(capturedFb); }
+            catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
+          });
+        }
+      }
+      return callbacks;
+    }
+
     private void TakeStatuses()
     {
       for (int n = 0; n < MaxEventsPerDirectDrain; n++)
       {
+        List<Action> feedbackCallbacks = null;
         lock (mutex)
         {
           if (disposed) { return; }
@@ -204,6 +242,7 @@ namespace ROS2
               byte[] stBuf = new byte[count];
               Marshal.Copy(idsPtr, idBuf, 0, idBuf.Length);
               Marshal.Copy(statusesPtr, stBuf, 0, stBuf.Length);
+              bool drainedFeedback = false;
               for (int i = 0; i < count; i++)
               {
                 ActionUuid id = ActionUuid.FromBytesAt(idBuf, i * 16);
@@ -213,9 +252,17 @@ namespace ROS2
                   tracked.Handle.SetStatus(status);
                   if (status == ActionGoalStatus.Succeeded || status == ActionGoalStatus.Canceled || status == ActionGoalStatus.Aborted)
                   {
-                    // Drop terminal goals immediately so long-running clients do not accumulate entries.
-                    tracked.FeedbackCallback = null;
-                    trackedGoals.Remove(id);
+                    if (!drainedFeedback)
+                    {
+                      feedbackCallbacks = DrainQueuedFeedbacksLocked();
+                      drainedFeedback = true;
+                    }
+                    // Drop terminal goals after draining queued feedback so long-running clients stay bounded.
+                    if (trackedGoals.TryGetValue(id, out TrackedGoal current))
+                    {
+                      current.FeedbackCallback = null;
+                      trackedGoals.Remove(id);
+                    }
                   }
                 }
               }
@@ -227,6 +274,7 @@ namespace ROS2
             if (statusesPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(statusesPtr); }
           }
         }
+        InvokeAll(feedbackCallbacks);
       }
     }
 
@@ -314,6 +362,7 @@ namespace ROS2
       {
         PendingResultRequest pending = null;
         ActionResultResponse<TResult> result = null;
+        List<Action> feedbackCallbacks = null;
         using (Message resp = actionDef.CreateGetResultResponse())
         {
           var internals = (MessageInternals)resp;
@@ -331,6 +380,7 @@ namespace ROS2
             var goalStatus = (ActionGoalStatus)status;
             if (trackedGoals.TryGetValue(pending.GoalId, out TrackedGoal tracked))
             {
+              feedbackCallbacks = DrainQueuedFeedbacksLocked();
               tracked.Handle.SetStatus(goalStatus);
               tracked.FeedbackCallback = null;
               trackedGoals.Remove(pending.GoalId);
@@ -338,6 +388,7 @@ namespace ROS2
             result = new ActionResultResponse<TResult>(goalStatus, payload);
           }
         }
+        InvokeAll(feedbackCallbacks);
         pending.Completion.TrySetResult(result);
       }
     }

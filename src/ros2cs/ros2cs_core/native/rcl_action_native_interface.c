@@ -103,6 +103,10 @@ rcl_action_server_options_t * rclcs_action_server_create_options(
   if (cancel_service_qos != NULL) { options->cancel_service_qos = *cancel_service_qos; }
   if (feedback_topic_qos != NULL) { options->feedback_topic_qos = *feedback_topic_qos; }
   if (status_topic_qos != NULL) { options->status_topic_qos = *status_topic_qos; }
+  // rcl_action_server_init passes result_timeout directly to rcl_timer_init across Humble,
+  // Jazzy, and Lyrical, which rejects negative periods with "timer period must be non-negative"
+  // even though action_server.h documents negative values as never-expire. Keep non-negative
+  // values only; ActionServer maps negative timeouts to a large safe duration and skips expiry.
   if (result_timeout_ns >= 0) { options->result_timeout.nanoseconds = result_timeout_ns; }
   return options;
 }
