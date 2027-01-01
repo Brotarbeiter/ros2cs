@@ -286,6 +286,15 @@ namespace ROS2
       where TResult : Message, new()
       where TFeedback : Message, new();
 
+    /// <summary>
+    /// Creates a node-owned action server with a synchronous execute callback.
+    /// </summary>
+    /// <remarks>
+    /// If <paramref name="executeCallback"/> returns while the goal is still active, the server
+    /// logs a warning and aborts the goal automatically. When work is dispatched to another thread
+    /// (for example the Unity main thread), use the <see cref="Task"/>-returning overload and wait
+    /// until the goal reaches a terminal state before the returned task completes.
+    /// </remarks>
     ActionServer<TAction, TGoal, TResult, TFeedback> CreateActionServer<TAction, TGoal, TResult, TFeedback>(
       string actionName,
       Func<ActionUuid, TGoal, ActionGoalResponse> goalCallback,
@@ -302,6 +311,14 @@ namespace ROS2
       where TResult : Message, new()
       where TFeedback : Message, new();
 
+    /// <summary>
+    /// Creates a node-owned action server with an asynchronous execute callback.
+    /// </summary>
+    /// <remarks>
+    /// The server awaits the returned <see cref="Task"/> so post-<c>await</c> exceptions abort the
+    /// goal instead of escaping as <c>async void</c>. If the returned task completes while the goal
+    /// is still active, the server logs a warning and aborts the goal automatically.
+    /// </remarks>
     ActionServer<TAction, TGoal, TResult, TFeedback> CreateActionServer<TAction, TGoal, TResult, TFeedback>(
       string actionName,
       Func<ActionUuid, TGoal, ActionGoalResponse> goalCallback,

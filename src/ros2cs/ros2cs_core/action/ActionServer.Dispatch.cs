@@ -24,10 +24,15 @@ namespace ROS2
   {
     private static void LogIfFailed(string operation, int ret)
     {
-      if (ret != RclActionRet.Ok)
+      if (ret == RclActionRet.Ok) { return; }
+      string errorMessage = Utils.PopRclErrorString();
+      if (errorMessage != null &&
+          errorMessage.IndexOf("client will not receive response", StringComparison.Ordinal) >= 0)
       {
-        Ros2csLogger.GetInstance().LogError("ActionServer " + operation + " failed with rcl ret " + ret);
+        return;
       }
+      string suffix = string.IsNullOrEmpty(errorMessage) ? string.Empty : ": " + errorMessage;
+      Ros2csLogger.GetInstance().LogError("ActionServer " + operation + " failed with rcl ret " + ret + suffix);
     }
 
     internal void PublishFeedback(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle, TFeedback feedback)

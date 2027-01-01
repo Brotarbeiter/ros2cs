@@ -363,6 +363,7 @@ namespace ROS2
         PendingResultRequest pending = null;
         ActionResultResponse<TResult> result = null;
         List<Action> feedbackCallbacks = null;
+        Exception drainError = null;
         using (Message resp = actionDef.CreateGetResultResponse())
         {
           var internals = (MessageInternals)resp;
@@ -380,7 +381,14 @@ namespace ROS2
             var goalStatus = (ActionGoalStatus)status;
             if (trackedGoals.TryGetValue(pending.GoalId, out TrackedGoal tracked))
             {
-              feedbackCallbacks = DrainQueuedFeedbacksLocked();
+              try
+              {
+                feedbackCallbacks = DrainQueuedFeedbacksLocked();
+              }
+              catch (Exception e)
+              {
+                drainError = e;
+              }
               tracked.Handle.SetStatus(goalStatus);
               tracked.FeedbackCallback = null;
               trackedGoals.Remove(pending.GoalId);
@@ -390,6 +398,10 @@ namespace ROS2
         }
         InvokeAll(feedbackCallbacks);
         pending.Completion.TrySetResult(result);
+        if (drainError != null)
+        {
+          Ros2csLogger.GetInstance().LogError("ActionClient failed draining feedback before result completion: " + drainError);
+        }
       }
     }
 
