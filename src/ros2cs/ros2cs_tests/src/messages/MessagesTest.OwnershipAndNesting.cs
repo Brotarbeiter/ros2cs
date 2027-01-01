@@ -288,5 +288,79 @@ namespace ROS2.Test
             Assert.That(reused.Basic_types_values[1].Int32_value, Is.EqualTo(23));
             Assert.That(reused.String_values, Is.EqualTo(new[] { "first", "second" }));
         }
+
+        /// <summary>Fixed-size arrays support direct assignment while rejecting null or wrong-length writes.</summary>
+        [Test]
+        public void FixedSizeArraySettersValidateNullAndLengthOnWriteAndReallocateOnRead()
+        {
+            using var msg = new test_msgs.msg.Arrays();
+            msg.Bool_values = new[] { true, false, true };
+            msg.Int32_values = new[] { 10, 20, 30 };
+            msg.String_values = new[] { "a", "b", "c" };
+            msg.String_values_default = new[] { "d0", "d1", "d2" };
+            msg.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                new test_msgs.msg.BasicTypes { Int32_value = 2 },
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            msg.Constants_values = new[]
+            {
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants()
+            };
+            msg.Defaults_values = new[]
+            {
+                new test_msgs.msg.Defaults { Int32_value = 4 },
+                new test_msgs.msg.Defaults { Int32_value = 5 },
+                new test_msgs.msg.Defaults { Int32_value = 6 }
+            };
+
+            Assert.DoesNotThrow(() => msg.WriteNativeMessage());
+
+            msg.Int32_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("null"));
+            msg.Int32_values = new[] { 1, 2 };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("3"));
+
+            msg.Int32_values = new[] { 10, 20, 30 };
+            msg.String_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("null"));
+            msg.String_values = new[] { "only-one" };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("3"));
+
+            // Reading after replacing with wrong-length arrays must reallocate to IDL fixed size.
+            msg.Int32_values = new[] { 99 };
+            msg.String_values = new[] { "x", "y" };
+            msg.ReadNativeMessage();
+            Assert.That(msg.Int32_values, Is.EqualTo(new[] { 10, 20, 30 }));
+            Assert.That(msg.String_values, Is.EqualTo(new[] { "a", "b", "c" }));
+        }
+
+        /// <summary>Assigning null to a sequence property fails explicitly on write.</summary>
+        [Test]
+        public void NullSequencePropertyFailsExplicitlyOnWrite()
+        {
+            using var msg = new test_msgs.msg.UnboundedSequences();
+            msg.Int32_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("null"));
+
+            msg.Int32_values = Array.Empty<int>();
+            msg.String_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("null"));
+        }
     }
 }

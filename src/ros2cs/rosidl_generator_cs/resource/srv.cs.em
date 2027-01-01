@@ -10,6 +10,8 @@
 @#    and failed string assignments.
 @#  - Loaded the RMW typesupport backend through ros2cs before returning the type support handle.
 @#  - Read char arrays through bytes and long double arrays through a native element-wise copy.
+@#  - Exposed public setters on fixed-size arrays with write-side null/length validation and
+@#    read-side reallocation when a caller replaces the array with a mismatched length.
 @#
 @# Included from rosidl_generator_cs/resource/idl.cs.em
 @#
@@ -154,7 +156,7 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  elif isinstance(member.type, AbstractSequence) and isinstance(member.type.value_type, AbstractNestableType)]@
   public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; set; }
 @[  elif isinstance(member.type, Array) and isinstance(member.type.value_type, AbstractNestableType)]@
-  public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; private set; }
+  public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; set; }
 @[  end if]@
 @[end for]@
 
@@ -606,7 +608,8 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           "Native field @(member.name) returned size " + arraySize +
           " but IDL fixed array size is @(member.type.size)");
       }
-      if (@(get_field_name(member.type, member.name, message_class)) == null)
+      if (@(get_field_name(member.type, member.name, message_class)) == null ||
+          @(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
       {
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
       }
@@ -663,8 +666,12 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           "Native field @(member.name) returned size " + __native_array_size +
           " but IDL fixed array size is @(member.type.size)");
       }
-      if (@(get_field_name(member.type, member.name, message_class)) == null)
+      if (@(get_field_name(member.type, member.name, message_class)) == null ||
+          @(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
       {
+@[      if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+        DisposeOwnedSequenceElements(@(get_field_name(member.type, member.name, message_class)));
+@[      end if]@
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
       }
 @[    else]@
@@ -751,6 +758,14 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
     @(get_field_name(member.type, member.name, message_class)).WriteNativeMessage(native_get_nested_message_handle_@(member.name)(handle));
 @[  elif isinstance(member.type, AbstractNestedType) and isinstance(member.type.value_type, BasicType)]@
     {
+      if (@(get_field_name(member.type, member.name, message_class)) == null)
+        throw new System.InvalidOperationException("@('Array' if isinstance(member.type, Array) else 'Sequence') field @(member.name) cannot be null");
+@[    if isinstance(member.type, Array)]@
+      if (@(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
+        throw new System.InvalidOperationException(
+          "Array field @(member.name) has length " + @(get_field_name(member.type, member.name, message_class)).Length +
+          " but IDL fixed array size is @(member.type.size)");
+@[    end if]@
       @[    if message_class == "PointCloud2"]@
       ulong point_cloud_size = (ulong)Height * (ulong)Row_step;
       if (point_cloud_size > int.MaxValue)
@@ -771,6 +786,14 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  elif isinstance(member.type, AbstractNestedType) and \
          isinstance(member.type.value_type, (NamedType, NamespacedType, AbstractGenericString))]@
     {
+      if (@(get_field_name(member.type, member.name, message_class)) == null)
+        throw new System.InvalidOperationException("@('Array' if isinstance(member.type, Array) else 'Sequence') field @(member.name) cannot be null");
+@[    if isinstance(member.type, Array)]@
+      if (@(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
+        throw new System.InvalidOperationException(
+          "Array field @(member.name) has length " + @(get_field_name(member.type, member.name, message_class)).Length +
+          " but IDL fixed array size is @(member.type.size)");
+@[    end if]@
       bool success = native_init_sequence_@(member.name)(handle, @(get_field_name(member.type, member.name, message_class)).Length);
       if (!success)
         throw new System.InvalidOperationException("Error initializing sequence for @(member.name)");

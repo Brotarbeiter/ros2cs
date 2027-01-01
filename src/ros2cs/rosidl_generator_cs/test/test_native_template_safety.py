@@ -215,6 +215,22 @@ class NativeTemplateSafetyTest(unittest.TestCase):
                 self.assertIn("new System.Text.UTF8Encoding(false, true)", template)
                 self.assertIn("EncodeUtf8(", template)
 
+    def test_generated_csharp_templates_expose_fixed_array_setters_with_validation(self):
+        """Fixed-size arrays allow direct assignment and validate null/length on write and read."""
+        for template_name in ("msg.cs.em", "srv.cs.em"):
+            with self.subTest(template=template_name):
+                template = read_template(template_name)
+                self.assertNotIn("{ get; private set; }", template)
+                self.assertEqual(
+                    2,
+                    template.count("throw new System.InvalidOperationException(\"@('Array' if isinstance(member.type, Array) else 'Sequence') field @(member.name) cannot be null\");"),
+                )
+                self.assertEqual(
+                    2,
+                    template.count("Array field @(member.name) has length "),
+                )
+                self.assertIn(".Length != @(member.type.size)", template)
+
     def test_generated_csharp_templates_guard_fixed_array_size_and_pointcloud_overflow(self):
         """Generated fixed-array and PointCloud2 paths must keep size guards."""
         for template_name in ("msg.cs.em", "srv.cs.em"):
