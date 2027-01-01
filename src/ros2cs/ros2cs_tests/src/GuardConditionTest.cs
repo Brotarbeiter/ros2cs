@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -195,6 +196,47 @@ namespace ROS2.Test
                 }
                 Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
             }
+        }
+
+        [Test]
+        public void WakeSpinAndShutdownInterruptEmptyNodeSpin()
+        {
+            Ros2cs.Init();
+            using var emptyNode = Ros2cs.CreateNode("guard_empty_" + Guid.NewGuid().ToString("N"));
+            // Preserve the existing contract that SpinOnce returns false when no entities exist.
+            Assert.That(Ros2cs.SpinOnce(emptyNode, 0.05), Is.False);
+
+            // WakeSpin must wake an idle single-node Spin() thread promptly while Ros2cs stays live.
+            using var received = new ManualResetEventSlim(false);
+            string topic = "guard_empty_wake_" + Guid.NewGuid().ToString("N");
+            Task singleSpinTask = Task.Run(() => Ros2cs.Spin(emptyNode, 5.0));
+            Thread.Sleep(150);
+            emptyNode.CreateSubscription<std_msgs.msg.Int32>(topic, _ => received.Set());
+            var publisher = emptyNode.CreatePublisher<std_msgs.msg.Int32>(topic);
+            var wakeWatch = Stopwatch.StartNew();
+            Ros2cs.WakeSpin();
+            // Publish briefly until DDS matches and the awakened spin loop delivers the message.
+            bool delivered = false;
+            while (wakeWatch.Elapsed < FastInterruptBudget && !delivered)
+            {
+                publisher.Publish(new std_msgs.msg.Int32 { Data = 1 });
+                delivered = received.Wait(50);
+            }
+            Assert.That(delivered, Is.True, "WakeSpin did not wake idle empty-node Spin() promptly");
+            Ros2cs.Shutdown();
+            Assert.That(singleSpinTask.Wait(FastInterruptBudget), Is.True);
+
+            // Shutdown must also interrupt an idle multi-node Spin() thread promptly.
+            Ros2cs.Init();
+            using var emptyMultiNode = Ros2cs.CreateNode("guard_empty_multi_" + Guid.NewGuid().ToString("N"));
+            var nodes = new List<INode> { emptyMultiNode };
+            Task multiSpinTask = Task.Run(() => Ros2cs.Spin(nodes, 5.0));
+            Thread.Sleep(150);
+            var shutdownWatch = Stopwatch.StartNew();
+            Ros2cs.Shutdown();
+            Assert.That(multiSpinTask.Wait(FastInterruptBudget), Is.True, "Shutdown did not wake idle multi-node Spin() promptly");
+            shutdownWatch.Stop();
+            Assert.That(shutdownWatch.Elapsed, Is.LessThan(FastInterruptBudget));
         }
     }
 }

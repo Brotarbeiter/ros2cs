@@ -43,10 +43,11 @@ namespace ROS2
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
-        if (!SpinOnce(node, timeoutSec) && initialized)
+        long wakeGeneration = ReadEmptySpinWakeGeneration();
+        if (!SpinOnce(node, timeoutSec))
         {
-          // No entities registered; sleep to avoid busy-waiting before retrying.
-          Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
+          // No entities registered; wait interruptibly so WakeSpin/Shutdown exit promptly.
+          SleepForEmptySpin(wakeGeneration, timeoutSec);
         }
       }
     }
@@ -61,10 +62,11 @@ namespace ROS2
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
-        if (!SpinOnce(nodes, timeoutSec) && initialized)
+        long wakeGeneration = ReadEmptySpinWakeGeneration();
+        if (!SpinOnce(nodes, timeoutSec))
         {
-          // No entities registered; sleep to avoid busy-waiting before retrying.
-          Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
+          // No entities registered; wait interruptibly so WakeSpin/Shutdown exit promptly.
+          SleepForEmptySpin(wakeGeneration, timeoutSec);
         }
       }
     }

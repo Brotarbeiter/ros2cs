@@ -87,6 +87,8 @@ namespace ROS2
     private const string DirectSpinFallbackEnvVar = "ROS2CS_SPIN_FALLBACK";
     private static WaitSet WaitSet;
     private static readonly AutoResetEvent directSpinWakeEvent = new AutoResetEvent(false);
+    private static readonly object emptySpinWakeLock = new object();
+    private static long emptySpinWakeGeneration;
     private static readonly List<GuardCondition> guardConditions = new List<GuardCondition>();
     private static volatile GuardCondition spinWakeupGuardCondition;
     private static bool destructorFinalizerSuppressed;
@@ -189,6 +191,38 @@ namespace ROS2
         wakeup.TryTrigger();
       }
       directSpinWakeEvent.Set();
+      lock (emptySpinWakeLock)
+      {
+        emptySpinWakeGeneration++;
+        Monitor.PulseAll(emptySpinWakeLock);
+      }
+    }
+
+    private static long ReadEmptySpinWakeGeneration()
+    {
+      lock (emptySpinWakeLock)
+      {
+        return emptySpinWakeGeneration;
+      }
+    }
+
+    private static void SleepForEmptySpin(long wakeGeneration, double timeoutSec)
+    {
+      if (!initialized || timeoutSec <= 0)
+      {
+        return;
+      }
+
+      // Use a dedicated leaf lock + generation counter so idle Spin() threads wake immediately
+      // on WakeSpin()/Shutdown() without stealing directSpinWakeEvent signals.
+      lock (emptySpinWakeLock)
+      {
+        if (!initialized || emptySpinWakeGeneration != wakeGeneration)
+        {
+          return;
+        }
+        Monitor.Wait(emptySpinWakeLock, TimeSpan.FromSeconds(timeoutSec));
+      }
     }
 
     private static void UnregisterGuardCondition(GuardCondition guardCondition)
