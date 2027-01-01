@@ -207,24 +207,37 @@ namespace ROS2.Test
             Assert.That(Ros2cs.SpinOnce(emptyNode, 0.05), Is.False);
 
             // WakeSpin must wake an idle single-node Spin() thread promptly while Ros2cs stays live.
-            using var received = new ManualResetEventSlim(false);
-            string topic = "guard_empty_wake_" + Guid.NewGuid().ToString("N");
-            Task singleSpinTask = Task.Run(() => Ros2cs.Spin(emptyNode, 5.0));
-            Thread.Sleep(150);
-            emptyNode.CreateSubscription<std_msgs.msg.Int32>(topic, _ => received.Set());
-            var publisher = emptyNode.CreatePublisher<std_msgs.msg.Int32>(topic);
-            var wakeWatch = Stopwatch.StartNew();
-            Ros2cs.WakeSpin();
-            // Publish briefly until DDS matches and the awakened spin loop delivers the message.
-            bool delivered = false;
-            while (wakeWatch.Elapsed < FastInterruptBudget && !delivered)
+            // Observe re-entry into SpinOnce via SpinSnapshotReadyHookForTests rather than DDS delivery
+            // so direct-spin mode (Lyrical default) cannot stall on a 5 s wait before matching completes.
+            using var firstEmptySpin = new ManualResetEventSlim(false);
+            using var wokeIntoSpin = new ManualResetEventSlim(false);
+            int armed = 0;
+            Ros2cs.SpinSnapshotReadyHookForTests = () =>
             {
-                publisher.Publish(new std_msgs.msg.Int32 { Data = 1 });
-                delivered = received.Wait(50);
+                firstEmptySpin.Set();
+                if (Volatile.Read(ref armed) == 1)
+                {
+                    wokeIntoSpin.Set();
+                }
+            };
+            try
+            {
+                Task singleSpinTask = Task.Run(() => Ros2cs.Spin(emptyNode, 5.0));
+                Assert.That(firstEmptySpin.Wait(WaitActiveTimeout), Is.True, "Spin() did not enter SpinOnce");
+                Thread.Sleep(150);
+                Volatile.Write(ref armed, 1);
+                var wakeWatch = Stopwatch.StartNew();
+                Ros2cs.WakeSpin();
+                Assert.That(wokeIntoSpin.Wait(FastInterruptBudget), Is.True, "WakeSpin did not wake idle empty-node Spin() promptly");
+                wakeWatch.Stop();
+                Assert.That(wakeWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+                Ros2cs.Shutdown();
+                Assert.That(singleSpinTask.Wait(FastInterruptBudget), Is.True);
             }
-            Assert.That(delivered, Is.True, "WakeSpin did not wake idle empty-node Spin() promptly");
-            Ros2cs.Shutdown();
-            Assert.That(singleSpinTask.Wait(FastInterruptBudget), Is.True);
+            finally
+            {
+                Ros2cs.SpinSnapshotReadyHookForTests = null;
+            }
 
             // Shutdown must also interrupt an idle multi-node Spin() thread promptly.
             Ros2cs.Init();
