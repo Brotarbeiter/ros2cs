@@ -230,6 +230,8 @@ class NativeTemplateSafetyTest(unittest.TestCase):
                     template.count("Array field @(member.name) has length "),
                 )
                 self.assertIn(".Length != @(member.type.size)", template)
+                self.assertIn("_owned_array_elements_@(member.name)", template)
+                self.assertIn("DisposeReplacedOwnedElements(", template)
 
     def test_generated_csharp_templates_guard_fixed_array_size_and_pointcloud_overflow(self):
         """Generated fixed-array and PointCloud2 paths must keep size guards."""

@@ -362,5 +362,86 @@ namespace ROS2.Test
                 Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
                 Does.Contain("string_values").And.Contain("null"));
         }
+
+        /// <summary>Replacing a nested fixed-size array must dispose old read-owned elements without touching caller-owned ones.</summary>
+        [Test]
+        public void NestedFixedArrayReplacementDisposesOnlyReadOwnedElements()
+        {
+            using var writer = new test_msgs.msg.Arrays();
+            writer.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                new test_msgs.msg.BasicTypes { Int32_value = 2 },
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            writer.Constants_values = new[]
+            {
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants()
+            };
+            writer.Defaults_values = new[]
+            {
+                new test_msgs.msg.Defaults { Int32_value = 4 },
+                new test_msgs.msg.Defaults { Int32_value = 5 },
+                new test_msgs.msg.Defaults { Int32_value = 6 }
+            };
+            writer.WriteNativeMessage();
+
+            using var caller0 = new test_msgs.msg.BasicTypes();
+            using var caller1 = new test_msgs.msg.BasicTypes();
+            using var caller2 = new test_msgs.msg.BasicTypes();
+            test_msgs.msg.BasicTypes[] firstRead;
+            test_msgs.msg.BasicTypes[] secondRead;
+            test_msgs.msg.BasicTypes[] thirdRead;
+
+            using (var reader = new test_msgs.msg.Arrays())
+            {
+                reader.ReadNativeMessage(writer.Handle);
+                firstRead = reader.Basic_types_values;
+                Assert.That(firstRead[0].IsDisposed, Is.False);
+
+                // Null replacement + re-read must dispose all prior read-owned elements immediately.
+                reader.Basic_types_values = null;
+                reader.ReadNativeMessage(writer.Handle);
+                secondRead = reader.Basic_types_values;
+                foreach (var element in firstRead)
+                {
+                    Assert.That(element.IsDisposed, Is.True);
+                }
+                Assert.That(secondRead[0].IsDisposed, Is.False);
+
+                // Wrong-length replacement containing one old owned element must dispose all prior owned elements.
+                reader.Basic_types_values = new[] { secondRead[0] };
+                reader.ReadNativeMessage(writer.Handle);
+                thirdRead = reader.Basic_types_values;
+                foreach (var element in secondRead)
+                {
+                    Assert.That(element.IsDisposed, Is.True);
+                }
+
+                // Keep one owned element alongside two caller-owned elements: owned slot stays alive,
+                // replaced owned slots dispose immediately, caller-owned elements stay untouched.
+                reader.Basic_types_values = new[] { thirdRead[0], caller1, caller2 };
+                reader.ReadNativeMessage(writer.Handle);
+                Assert.That(thirdRead[0].IsDisposed, Is.False);
+                Assert.That(thirdRead[1].IsDisposed, Is.True);
+                Assert.That(thirdRead[2].IsDisposed, Is.True);
+                Assert.That(caller1.IsDisposed, Is.False);
+                Assert.That(caller2.IsDisposed, Is.False);
+
+                // In-place slot overwrite must also dispose the displaced owned element immediately.
+                reader.Basic_types_values[0] = caller0;
+                reader.ReadNativeMessage(writer.Handle);
+                Assert.That(thirdRead[0].IsDisposed, Is.True);
+                Assert.That(caller0.IsDisposed, Is.False);
+                Assert.That(caller1.IsDisposed, Is.False);
+                Assert.That(caller2.IsDisposed, Is.False);
+            }
+
+            Assert.That(caller0.IsDisposed, Is.False);
+            Assert.That(caller1.IsDisposed, Is.False);
+            Assert.That(caller2.IsDisposed, Is.False);
+        }
     }
 }
