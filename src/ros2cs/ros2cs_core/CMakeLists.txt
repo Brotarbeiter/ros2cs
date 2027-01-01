@@ -123,6 +123,7 @@ endfunction()
 
 add_library(
   ros2cs_native SHARED
+  native/abi_layout_checks.c
   native/rcl_native_interface.c
   native/rmw_native_interface.c
 )
