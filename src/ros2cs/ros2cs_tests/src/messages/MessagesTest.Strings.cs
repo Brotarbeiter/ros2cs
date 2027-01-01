@@ -211,5 +211,40 @@ namespace ROS2.Test
 
             Assert.That(exception.Message, Does.Contain("wstring_value"));
         }
+
+        /// <summary>WString arrays and bounded/unbounded sequences survive 3->0->1->3 reuse and surrogate pairs.</summary>
+        [Test]
+        public void NativeRoundtripReusesWStringArraysAndSequencesWithEmoji()
+        {
+            using var msg = new test_msgs.msg.WStrings();
+            string[] fixedValues = { "äöü 中文 \U0001F680", "", "日本語" };
+            string[][] sequenceSteps =
+            {
+                new[] { "first \U0001F680", "第二", "troisième" },
+                Array.Empty<string>(),
+                new[] { "solo \U0001F389" },
+                new[] { "a", "b \U0001F600", "c 世界" }
+            };
+
+            msg.Wstring_value = NonAsciiText;
+            msg.Array_of_wstrings = fixedValues;
+            foreach (string[] step in sequenceSteps)
+            {
+                msg.Bounded_sequence_of_wstrings = step;
+                msg.Unbounded_sequence_of_wstrings = step;
+                msg.WriteNativeMessage();
+
+                msg.Wstring_value = "";
+                msg.Array_of_wstrings = new[] { "", "", "" };
+                msg.Bounded_sequence_of_wstrings = new[] { "stale" };
+                msg.Unbounded_sequence_of_wstrings = new[] { "stale", "extra" };
+                msg.ReadNativeMessage();
+
+                Assert.That(msg.Wstring_value, Is.EqualTo(NonAsciiText));
+                Assert.That(msg.Array_of_wstrings, Is.EqualTo(fixedValues));
+                Assert.That(msg.Bounded_sequence_of_wstrings, Is.EqualTo(step));
+                Assert.That(msg.Unbounded_sequence_of_wstrings, Is.EqualTo(step));
+            }
+        }
     }
 }

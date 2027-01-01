@@ -10,6 +10,8 @@
 @#    and failed string assignments.
 @#  - Loaded the RMW typesupport backend through ros2cs before returning the type support handle.
 @#  - Read char arrays through bytes and long double arrays through a native element-wise copy.
+@#  - Exposed public setters on fixed-size arrays with write-side null/length validation and
+@#    read-side reallocation when a caller replaces the array with a mismatched length.
 @#
 @# Included from rosidl_generator_cs/resource/idl.cs.em
 @#
@@ -44,10 +46,13 @@ c_full_name = idl_type_to_c(message.structure.namespaced_type)
 internals_interface = "MessageInternals"
 parent_interface = "Message"
 has_narrow_string = False
+has_nested_fixed_array = False
 for member in message.structure.members:
   if isinstance(member.type, AbstractString) or \
      (isinstance(member.type, AbstractNestedType) and isinstance(member.type.value_type, AbstractString)):
     has_narrow_string = True
+  if isinstance(member.type, Array) and isinstance(member.type.value_type, (NamedType, NamespacedType)):
+    has_nested_fixed_array = True
 header_type = "std_msgs.msg.Header"
 for member in message.structure.members:
   if get_dotnet_type(member.type) == header_type:
@@ -61,7 +66,10 @@ namespace @(ns)
 /// <summary>Generated managed wrapper for the @(package_name)/@(include_parts[1])/@(message_class) ROS message.</summary>
 /// <remarks>
 /// Owns its lazily-created native message handle. Handle-taking read/write overloads borrow external
-/// native handles and do not assume ownership of them.
+/// native handles and do not assume ownership of them. Nested message elements allocated by
+/// <c>ReadNativeMessage</c> remain owned by this instance (disposed when displaced on a subsequent
+/// read for fixed-size arrays, or on reallocation/disposal for sequences); copy them if they must
+/// outlive this message or be assigned to another message.
 /// </remarks>
 public class @(message_class) : @(internals_interface), @(parent_interface)
 {
@@ -151,7 +159,7 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  elif isinstance(member.type, AbstractSequence) and isinstance(member.type.value_type, AbstractNestableType)]@
   public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; set; }
 @[  elif isinstance(member.type, Array) and isinstance(member.type.value_type, AbstractNestableType)]@
-  public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; private set; }
+  public @(get_dotnet_type(member.type)) @(get_field_name(member.type, member.name, message_class)) { get; set; }
 @[  end if]@
 @[end for]@
 
@@ -295,6 +303,11 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
   private static NativeLibraryHandle message_library_typesupport_fastrtps_c = null;
   private readonly System.Collections.Generic.HashSet<object> ownedSequenceElements =
     new System.Collections.Generic.HashSet<object>();
+@[for member in message.structure.members]@
+@[  if isinstance(member.type, Array) and isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+  private System.Collections.Generic.List<object> _owned_array_elements_@(member.name);
+@[  end if]@
+@[end for]@
 
   private static IntPtr GetRequiredProcAddress(IntPtr libraryHandle, string libraryName, string symbolName)
   {
@@ -343,6 +356,45 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
     }
     ownedSequenceElements.Clear();
   }
+@[if has_nested_fixed_array]@
+
+  // Disposes read-owned elements from a nested fixed-size array that are no longer referenced
+  // by currentElements (for example after setter replacement or slot overwrite).
+  private void DisposeReplacedOwnedElements(
+    System.Collections.Generic.List<object> tracked, System.Array currentElements)
+  {
+    if (tracked == null || tracked.Count == 0)
+    {
+      return;
+    }
+
+    for (int i = tracked.Count - 1; i >= 0; --i)
+    {
+      object element = tracked[i];
+      bool stillPresent = false;
+      if (currentElements != null)
+      {
+        for (int j = 0; j < currentElements.Length; ++j)
+        {
+          if (object.ReferenceEquals(currentElements.GetValue(j), element))
+          {
+            stillPresent = true;
+            break;
+          }
+        }
+      }
+      if (!stillPresent)
+      {
+        tracked.RemoveAt(i);
+        IDisposable disposable = element as IDisposable;
+        if (disposable != null && ownedSequenceElements.Remove(element))
+        {
+          disposable.Dispose();
+        }
+      }
+    }
+  }
+@[end if]@
 
   // This is done to preload before ros2 rmw_implementation attempts to find custom message library (and fails without absolute path)
   static private void MessageTypeSupportPreload()
@@ -602,7 +654,8 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           "Native field @(member.name) returned size " + arraySize +
           " but IDL fixed array size is @(member.type.size)");
       }
-      if (@(get_field_name(member.type, member.name, message_class)) == null)
+      if (@(get_field_name(member.type, member.name, message_class)) == null ||
+          @(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
       {
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
       }
@@ -659,10 +712,16 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           "Native field @(member.name) returned size " + __native_array_size +
           " but IDL fixed array size is @(member.type.size)");
       }
-      if (@(get_field_name(member.type, member.name, message_class)) == null)
+      if (@(get_field_name(member.type, member.name, message_class)) == null ||
+          @(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
       {
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
       }
+@[      if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+      DisposeReplacedOwnedElements(
+        _owned_array_elements_@(member.name),
+        @(get_field_name(member.type, member.name, message_class)));
+@[      end if]@
 @[    else]@
       if (@(get_field_name(member.type, member.name, message_class)) == null ||
           @(get_field_name(member.type, member.name, message_class)).Length != __native_array_size)
@@ -680,6 +739,13 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
         {
           @(get_field_name(member.type, member.name, message_class))[i] = new @(get_dotnet_type(member.type.value_type))();
           ownedSequenceElements.Add(@(get_field_name(member.type, member.name, message_class))[i]);
+@[      if isinstance(member.type, Array)]@
+          if (_owned_array_elements_@(member.name) == null)
+          {
+            _owned_array_elements_@(member.name) = new System.Collections.Generic.List<object>(@(member.type.size));
+          }
+          _owned_array_elements_@(member.name).Add(@(get_field_name(member.type, member.name, message_class))[i]);
+@[      end if]@
         }
         @(get_field_name(member.type, member.name, message_class))[i].ReadNativeMessage(native_get_nested_message_handle_@(member.name)(handle, i));
 @[    elif isinstance(member.type.value_type, AbstractString)]@
@@ -747,6 +813,14 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
     @(get_field_name(member.type, member.name, message_class)).WriteNativeMessage(native_get_nested_message_handle_@(member.name)(handle));
 @[  elif isinstance(member.type, AbstractNestedType) and isinstance(member.type.value_type, BasicType)]@
     {
+      if (@(get_field_name(member.type, member.name, message_class)) == null)
+        throw new System.InvalidOperationException("@('Array' if isinstance(member.type, Array) else 'Sequence') field @(member.name) cannot be null");
+@[    if isinstance(member.type, Array)]@
+      if (@(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
+        throw new System.InvalidOperationException(
+          "Array field @(member.name) has length " + @(get_field_name(member.type, member.name, message_class)).Length +
+          " but IDL fixed array size is @(member.type.size)");
+@[    end if]@
       @[    if message_class == "PointCloud2"]@
       ulong point_cloud_size = (ulong)Height * (ulong)Row_step;
       if (point_cloud_size > int.MaxValue)
@@ -767,12 +841,24 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  elif isinstance(member.type, AbstractNestedType) and \
          isinstance(member.type.value_type, (NamedType, NamespacedType, AbstractGenericString))]@
     {
+      if (@(get_field_name(member.type, member.name, message_class)) == null)
+        throw new System.InvalidOperationException("@('Array' if isinstance(member.type, Array) else 'Sequence') field @(member.name) cannot be null");
+@[    if isinstance(member.type, Array)]@
+      if (@(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
+        throw new System.InvalidOperationException(
+          "Array field @(member.name) has length " + @(get_field_name(member.type, member.name, message_class)).Length +
+          " but IDL fixed array size is @(member.type.size)");
+@[    end if]@
       bool success = native_init_sequence_@(member.name)(handle, @(get_field_name(member.type, member.name, message_class)).Length);
       if (!success)
         throw new System.InvalidOperationException("Error initializing sequence for @(member.name)");
       for (int i = 0; i < @(get_field_name(member.type, member.name, message_class)).Length; ++i)
       {
 @[    if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+        if (@(get_field_name(member.type, member.name, message_class))[i] == null)
+        {
+          throw new InvalidOperationException("Message field @(member.name)[" + i + "] cannot be null");
+        }
         IntPtr innerHandle = native_get_nested_message_handle_@(member.name)(handle, i);
         @(get_field_name(member.type, member.name, message_class))[i].WriteNativeMessage(innerHandle);
 @[    elif isinstance(member.type.value_type, AbstractString)]@
@@ -833,6 +919,14 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  end if]@
 @[end for]@
       DisposeAllOwnedSequenceElements();
+@[for member in message.structure.members]@
+@[  if isinstance(member.type, Array) and isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+      if (_owned_array_elements_@(member.name) != null)
+      {
+        _owned_array_elements_@(member.name).Clear();
+      }
+@[  end if]@
+@[end for]@
       disposed = true;
     }
   }

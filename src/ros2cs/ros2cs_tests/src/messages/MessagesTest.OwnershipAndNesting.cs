@@ -261,7 +261,9 @@ namespace ROS2.Test
             using (var disposedAfterFailure = new test_msgs.msg.UnboundedSequences())
             {
                 disposedAfterFailure.Basic_types_values = new[] { element0, null };
-                Assert.Throws<NullReferenceException>(() => disposedAfterFailure.WriteNativeMessage());
+                Assert.That(
+                    Assert.Throws<InvalidOperationException>(() => disposedAfterFailure.WriteNativeMessage()).Message,
+                    Does.Contain("basic_types_values[1]").And.Contain("null"));
             }
 
             using var firstElement = new test_msgs.msg.BasicTypes { Int32_value = 11 };
@@ -270,7 +272,9 @@ namespace ROS2.Test
             using var reused = new test_msgs.msg.UnboundedSequences();
 
             reused.Basic_types_values = new[] { firstElement, null };
-            Assert.Throws<NullReferenceException>(() => reused.WriteNativeMessage());
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => reused.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[1]").And.Contain("null"));
 
             reused.Basic_types_values = new[] { validFirst, validSecond };
             reused.String_values = new[] { "first", null };
@@ -287,6 +291,186 @@ namespace ROS2.Test
             Assert.That(reused.Basic_types_values[0].Int32_value, Is.EqualTo(19));
             Assert.That(reused.Basic_types_values[1].Int32_value, Is.EqualTo(23));
             Assert.That(reused.String_values, Is.EqualTo(new[] { "first", "second" }));
+        }
+
+        /// <summary>Fixed-size arrays support direct assignment while rejecting null or wrong-length writes.</summary>
+        [Test]
+        public void FixedSizeArraySettersValidateNullAndLengthOnWriteAndReallocateOnRead()
+        {
+            using var msg = new test_msgs.msg.Arrays();
+            msg.Bool_values = new[] { true, false, true };
+            msg.Int32_values = new[] { 10, 20, 30 };
+            msg.String_values = new[] { "a", "b", "c" };
+            msg.String_values_default = new[] { "d0", "d1", "d2" };
+            msg.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                new test_msgs.msg.BasicTypes { Int32_value = 2 },
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            msg.Constants_values = new[]
+            {
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants()
+            };
+            msg.Defaults_values = new[]
+            {
+                new test_msgs.msg.Defaults { Int32_value = 4 },
+                new test_msgs.msg.Defaults { Int32_value = 5 },
+                new test_msgs.msg.Defaults { Int32_value = 6 }
+            };
+
+            Assert.DoesNotThrow(() => msg.WriteNativeMessage());
+
+            msg.Int32_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("null"));
+            msg.Int32_values = new[] { 1, 2 };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("3"));
+
+            msg.Int32_values = new[] { 10, 20, 30 };
+            msg.String_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("null"));
+            msg.String_values = new[] { "only-one" };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("3"));
+
+            // Reading after replacing with wrong-length arrays must reallocate to IDL fixed size.
+            msg.Int32_values = new[] { 99 };
+            msg.String_values = new[] { "x", "y" };
+            msg.ReadNativeMessage();
+            Assert.That(msg.Int32_values, Is.EqualTo(new[] { 10, 20, 30 }));
+            Assert.That(msg.String_values, Is.EqualTo(new[] { "a", "b", "c" }));
+        }
+
+        /// <summary>Assigning null to a sequence property fails explicitly on write.</summary>
+        [Test]
+        public void NullSequencePropertyFailsExplicitlyOnWrite()
+        {
+            using var msg = new test_msgs.msg.UnboundedSequences();
+            msg.Int32_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("int32_values").And.Contain("null"));
+
+            msg.Int32_values = Array.Empty<int>();
+            msg.String_values = null;
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("string_values").And.Contain("null"));
+        }
+
+        /// <summary>Replacing a nested fixed-size array must dispose old read-owned elements without touching caller-owned ones.</summary>
+        [Test]
+        public void NestedFixedArrayReplacementDisposesOnlyReadOwnedElements()
+        {
+            using var writer = new test_msgs.msg.Arrays();
+            writer.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                new test_msgs.msg.BasicTypes { Int32_value = 2 },
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            writer.Constants_values = new[]
+            {
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants(),
+                new test_msgs.msg.Constants()
+            };
+            writer.Defaults_values = new[]
+            {
+                new test_msgs.msg.Defaults { Int32_value = 4 },
+                new test_msgs.msg.Defaults { Int32_value = 5 },
+                new test_msgs.msg.Defaults { Int32_value = 6 }
+            };
+            writer.WriteNativeMessage();
+
+            using var caller0 = new test_msgs.msg.BasicTypes();
+            using var caller1 = new test_msgs.msg.BasicTypes();
+            using var caller2 = new test_msgs.msg.BasicTypes();
+            test_msgs.msg.BasicTypes[] firstRead;
+            test_msgs.msg.BasicTypes[] secondRead;
+            test_msgs.msg.BasicTypes[] thirdRead;
+
+            using (var reader = new test_msgs.msg.Arrays())
+            {
+                reader.ReadNativeMessage(writer.Handle);
+                firstRead = reader.Basic_types_values;
+                Assert.That(firstRead[0].IsDisposed, Is.False);
+
+                // Null replacement + re-read must dispose all prior read-owned elements immediately.
+                reader.Basic_types_values = null;
+                reader.ReadNativeMessage(writer.Handle);
+                secondRead = reader.Basic_types_values;
+                foreach (var element in firstRead)
+                {
+                    Assert.That(element.IsDisposed, Is.True);
+                }
+                Assert.That(secondRead[0].IsDisposed, Is.False);
+
+                // Wrong-length replacement containing one old owned element must dispose all prior owned elements.
+                reader.Basic_types_values = new[] { secondRead[0] };
+                reader.ReadNativeMessage(writer.Handle);
+                thirdRead = reader.Basic_types_values;
+                foreach (var element in secondRead)
+                {
+                    Assert.That(element.IsDisposed, Is.True);
+                }
+
+                // Keep one owned element alongside two caller-owned elements: owned slot stays alive,
+                // replaced owned slots dispose immediately, caller-owned elements stay untouched.
+                reader.Basic_types_values = new[] { thirdRead[0], caller1, caller2 };
+                reader.ReadNativeMessage(writer.Handle);
+                Assert.That(thirdRead[0].IsDisposed, Is.False);
+                Assert.That(thirdRead[1].IsDisposed, Is.True);
+                Assert.That(thirdRead[2].IsDisposed, Is.True);
+                Assert.That(caller1.IsDisposed, Is.False);
+                Assert.That(caller2.IsDisposed, Is.False);
+
+                // In-place slot overwrite must also dispose the displaced owned element immediately.
+                reader.Basic_types_values[0] = caller0;
+                reader.ReadNativeMessage(writer.Handle);
+                Assert.That(thirdRead[0].IsDisposed, Is.True);
+                Assert.That(caller0.IsDisposed, Is.False);
+                Assert.That(caller1.IsDisposed, Is.False);
+                Assert.That(caller2.IsDisposed, Is.False);
+            }
+
+            Assert.That(caller0.IsDisposed, Is.False);
+            Assert.That(caller1.IsDisposed, Is.False);
+            Assert.That(caller2.IsDisposed, Is.False);
+        }
+
+        /// <summary>Null nested elements in fixed-size arrays fail with field and index on both msg and srv.</summary>
+        [Test]
+        public void NullNestedElementInFixedArrayReportsFieldName()
+        {
+            using var msg = new test_msgs.msg.Arrays();
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => msg.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[0]").And.Contain("null"));
+
+            using var req = new test_msgs.srv.Arrays_Request();
+            req.Basic_types_values = new test_msgs.msg.BasicTypes[3];
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => req.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[0]").And.Contain("null"));
+            req.Basic_types_values = new[]
+            {
+                new test_msgs.msg.BasicTypes { Int32_value = 1 },
+                null,
+                new test_msgs.msg.BasicTypes { Int32_value = 3 }
+            };
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(() => req.WriteNativeMessage()).Message,
+                Does.Contain("basic_types_values[1]").And.Contain("null"));
         }
     }
 }
