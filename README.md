@@ -14,6 +14,7 @@ Ros2cs
 > - Documented the Windows long-path native library loading and its evidence.
 > - Refreshed the verification evidence baseline to v1.1.0.
 > - Updated release references to v1.2.0 and documented the ros2cs_core standalone dependency-order fix.
+> - Updated target prerelease references to v1.3.0-rc.1.
 
 A C# .NET library for ROS2, including C# implementation of rcl APIs, message generation, tests and examples.
 
@@ -30,7 +31,7 @@ stable, reproducible pin:
 
 ```text
 https://github.com/Brotarbeiter/ros2cs.git
-version: v1.2.0
+version: v1.3.0-rc.1
 ```
 
 Use `main` only when intentionally tracking current development:
@@ -42,8 +43,8 @@ version: main
 
 Release notes and artifacts:
 
-- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0
-- previous: https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.1.0
+- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.3.0-rc.1
+- previous: https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0
 
 ### Features
 
