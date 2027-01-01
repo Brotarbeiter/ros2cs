@@ -14,6 +14,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using ROS2.Internal;
 
@@ -27,7 +28,6 @@ namespace ROS2
       {
         actionDef.WriteFeedbackMessage(msg, handle.GoalId.ToBytes(), feedback);
         var internals = (MessageInternals)msg;
-        internals.WriteNativeMessage();
         lock (mutex)
         {
           if (disposed || handle.NativeHandle == IntPtr.Zero)
@@ -70,6 +70,12 @@ namespace ROS2
         }
         handle.CachedStatus = targetStatus;
         handle.TerminalResult = payload;
+        // Record terminal time in rcl_action so resultTimeout and rcl_action_expire_goals arm properly.
+        int notifyRet = NativeRclActions.rcl_action_notify_goal_done(ref serverHandle);
+        if (notifyRet != RclActionRet.Ok)
+        {
+          Ros2csLogger.GetInstance().LogError("ActionServer notify_goal_done failed: " + notifyRet);
+        }
         _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
         if (handle.ResultWaiters.Count > 0)
         {
@@ -132,18 +138,25 @@ namespace ROS2
       lock (mutex)
       {
         if (disposed) { return; }
-        int ret = NativeRclActions.rclcs_action_expire_goals(
-          ref serverHandle, expiredIds, (UIntPtr)MaxGoalsPerBatch, out UIntPtr countU);
-        if (ret != RclActionRet.Ok) { return; }
-        int count = Math.Min((int)countU.ToUInt64(), MaxGoalsPerBatch);
-        for (int i = 0; i < count; i++)
+        while (true)
         {
-          ActionUuid id = ActionUuid.FromBytesAt(expiredIds, i * 16);
-          if (goals.TryGetValue(id, out var handle))
+          int ret = NativeRclActions.rclcs_action_expire_goals(
+            ref serverHandle, expiredIds, (UIntPtr)MaxGoalsPerBatch, out UIntPtr countU);
+          if (ret != RclActionRet.Ok) { return; }
+          int count = Math.Min((int)countU.ToUInt64(), MaxGoalsPerBatch);
+          for (int i = 0; i < count; i++)
           {
-            handle.NativeHandle = IntPtr.Zero;
-            handle.ResultWaiters.Clear();
-            goals.Remove(id);
+            ActionUuid id = ActionUuid.FromBytesAt(expiredIds, i * 16);
+            if (goals.TryGetValue(id, out var handle))
+            {
+              handle.NativeHandle = IntPtr.Zero;
+              handle.ResultWaiters.Clear();
+              goals.Remove(id);
+            }
+          }
+          if (count < MaxGoalsPerBatch)
+          {
+            break;
           }
         }
       }
@@ -182,11 +195,10 @@ namespace ROS2
           }
         }
 
-        bool accepted = decision != ActionGoalResponse.Reject;
+        bool accepted = decision == ActionGoalResponse.AcceptAndExecute;
         ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle = null;
-        var now = DateTimeOffset.UtcNow;
-        int sec = (int)now.ToUnixTimeSeconds();
-        uint nanosec = (uint)((now.Ticks % TimeSpan.TicksPerSecond) * 100);
+        int sec = 0;
+        uint nanosec = 0;
 
         lock (mutex)
         {
@@ -194,21 +206,19 @@ namespace ROS2
           if (accepted)
           {
             IntPtr nativeGoal = NativeRclActions.rclcs_action_accept_new_goal(
-              ref serverHandle, goalId.ToBytes(), sec, nanosec);
+              ref serverHandle, goalId.ToBytes(), out sec, out nanosec);
             if (nativeGoal == IntPtr.Zero)
             {
               accepted = false;
             }
             else
             {
-              handle = new ServerGoalHandle<TAction, TGoal, TResult, TFeedback>(this, goalId, goal, nativeGoal);
-              if (decision == ActionGoalResponse.AcceptAndExecute)
+              handle = new ServerGoalHandle<TAction, TGoal, TResult, TFeedback>(
+                this, goalId, goal, nativeGoal, sec, nanosec);
+              int stateRet = NativeRclActions.rcl_action_update_goal_state(nativeGoal, (int)RclActionGoalEvent.Execute);
+              if (stateRet == RclActionRet.Ok)
               {
-                int stateRet = NativeRclActions.rcl_action_update_goal_state(nativeGoal, (int)RclActionGoalEvent.Execute);
-                if (stateRet == RclActionRet.Ok)
-                {
-                  handle.CachedStatus = ActionGoalStatus.Executing;
-                }
+                handle.CachedStatus = ActionGoalStatus.Executing;
               }
               goals[goalId] = handle;
             }
@@ -227,7 +237,7 @@ namespace ROS2
           }
         }
 
-        if (accepted && decision == ActionGoalResponse.AcceptAndExecute && executeCallback != null)
+        if (accepted && executeCallback != null)
         {
           var captured = handle;
           Task.Run(() => RunExecuteCallback(captured));
@@ -255,7 +265,6 @@ namespace ROS2
     private void TakeCancelRequests()
     {
       byte[] reqId = new byte[16];
-      byte[] candidateIds = new byte[MaxGoalsPerBatch * 16];
       for (int n = 0; n < MaxEventsPerDirectDrain; n++)
       {
         var header = default(rcl_rmw_request_id_t);
@@ -268,21 +277,40 @@ namespace ROS2
             ref serverHandle, ref header, reqId, out int sec, out uint nanosec);
           if (takeRet == RclActionRet.ServerTakeFailed) { return; }
           if (takeRet != RclActionRet.Ok) { Utils.CheckReturnEnum(takeRet); }
-          int procRet = NativeRclActions.rclcs_action_process_cancel_request(
-            ref serverHandle, reqId, sec, nanosec, out returnCode, candidateIds, (UIntPtr)MaxGoalsPerBatch, out UIntPtr total);
-          if (procRet != RclActionRet.Ok) { Utils.CheckReturnEnum(procRet); }
-          int count = Math.Min((int)total.ToUInt64(), MaxGoalsPerBatch);
-          for (int i = 0; i < count; i++)
+
+          IntPtr idsPtr = IntPtr.Zero;
+          IntPtr secsPtr = IntPtr.Zero;
+          IntPtr nsecsPtr = IntPtr.Zero;
+          try
           {
-            ActionUuid id = ActionUuid.FromBytesAt(candidateIds, i * 16);
-            if (goals.TryGetValue(id, out var handle))
+            int procRet = NativeRclActions.rclcs_action_process_cancel_request(
+              ref serverHandle, reqId, sec, nanosec, out returnCode,
+              out idsPtr, out secsPtr, out nsecsPtr, out UIntPtr totalU);
+            if (procRet != RclActionRet.Ok) { Utils.CheckReturnEnum(procRet); }
+            int count = checked((int)totalU.ToUInt64());
+            if (count > 0 && idsPtr != IntPtr.Zero)
             {
-              candidates.Add(handle);
+              byte[] candidateIds = new byte[count * 16];
+              Marshal.Copy(idsPtr, candidateIds, 0, candidateIds.Length);
+              for (int i = 0; i < count; i++)
+              {
+                ActionUuid id = ActionUuid.FromBytesAt(candidateIds, i * 16);
+                if (goals.TryGetValue(id, out var handle))
+                {
+                  candidates.Add(handle);
+                }
+              }
             }
+          }
+          finally
+          {
+            if (idsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(idsPtr); }
+            if (secsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(secsPtr); }
+            if (nsecsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(nsecsPtr); }
           }
         }
 
-        var accepted = new List<ActionUuid>();
+        var callbackAccepted = new List<ServerGoalHandle<TAction, TGoal, TResult, TFeedback>>();
         foreach (var handle in candidates)
         {
           ActionCancelResponse decision = ActionCancelResponse.Reject;
@@ -293,38 +321,60 @@ namespace ROS2
           }
           if (decision == ActionCancelResponse.Accept)
           {
-            accepted.Add(handle.GoalId);
+            callbackAccepted.Add(handle);
           }
         }
 
-        byte[] acceptedBuf = new byte[accepted.Count * 16];
+        var actuallyCanceled = new List<ServerGoalHandle<TAction, TGoal, TResult, TFeedback>>();
         lock (mutex)
         {
           if (disposed) { return; }
-          for (int i = 0; i < accepted.Count; i++)
+          foreach (var handle in callbackAccepted)
           {
-            Buffer.BlockCopy(accepted[i].ToBytes(), 0, acceptedBuf, i * 16, 16);
-            if (goals.TryGetValue(accepted[i], out var handle) && handle.NativeHandle != IntPtr.Zero)
+            if (goals.TryGetValue(handle.GoalId, out var current)
+                && ReferenceEquals(current, handle)
+                && current.NativeHandle != IntPtr.Zero
+                && current.CachedStatus != ActionGoalStatus.Succeeded
+                && current.CachedStatus != ActionGoalStatus.Aborted
+                && current.CachedStatus != ActionGoalStatus.Canceled)
             {
-              int stateRet = NativeRclActions.rcl_action_update_goal_state(handle.NativeHandle, (int)RclActionGoalEvent.CancelGoal);
+              int stateRet = NativeRclActions.rcl_action_update_goal_state(
+                current.NativeHandle, (int)RclActionGoalEvent.CancelGoal);
               if (stateRet == RclActionRet.Ok)
               {
-                handle.CachedStatus = ActionGoalStatus.Canceling;
-                handle.MarkCancelRequested();
+                current.CachedStatus = ActionGoalStatus.Canceling;
+                current.MarkCancelRequested();
+                actuallyCanceled.Add(current);
               }
             }
           }
-          if (accepted.Count > 0)
+          byte[] acceptedIds = new byte[actuallyCanceled.Count * 16];
+          int[] acceptedSecs = new int[actuallyCanceled.Count];
+          uint[] acceptedNsecs = new uint[actuallyCanceled.Count];
+          for (int i = 0; i < actuallyCanceled.Count; i++)
+          {
+            var g = actuallyCanceled[i];
+            Buffer.BlockCopy(g.GoalId.ToBytes(), 0, acceptedIds, i * 16, 16);
+            acceptedSecs[i] = g.StampSec;
+            acceptedNsecs[i] = g.StampNanosec;
+          }
+          if (actuallyCanceled.Count > 0)
           {
             returnCode = (sbyte)ActionCancelErrorCode.None;
             _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+          }
+          else if (callbackAccepted.Count > 0)
+          {
+            // Goal reached a terminal state while cancelCallback ran outside the lock.
+            returnCode = (sbyte)ActionCancelErrorCode.GoalTerminated;
           }
           else if (candidates.Count > 0)
           {
             returnCode = (sbyte)ActionCancelErrorCode.Rejected;
           }
           _ = NativeRclActions.rclcs_action_send_cancel_response(
-            ref serverHandle, ref header, returnCode, acceptedBuf, (UIntPtr)accepted.Count);
+            ref serverHandle, ref header, returnCode,
+            acceptedIds, acceptedSecs, acceptedNsecs, (UIntPtr)actuallyCanceled.Count);
         }
       }
     }
@@ -382,7 +432,6 @@ namespace ROS2
       {
         actionDef.WriteGetResultResponse(resp, (sbyte)status, result != null ? result : new TResult());
         var internals = (MessageInternals)resp;
-        internals.WriteNativeMessage();
         lock (mutex)
         {
           if (disposed) { return; }

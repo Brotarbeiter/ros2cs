@@ -94,8 +94,6 @@ namespace ROS2
     where TFeedback : Message, new()
   {
     private const int GraphPollIntervalMs = 50;
-    private const int MaxCancelEntries = 64;
-    private const int MaxStatusEntries = 128;
     private const int MaxEventsPerDirectDrain = 32;
 
     private sealed class PendingGoalRequest

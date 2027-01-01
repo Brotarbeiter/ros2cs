@@ -151,14 +151,31 @@ public sealed class @(action_class) : ROS2.IActionDefinition<@(goal_class), @(re
   {
     var typed = (@(sg_req_class))request;
     WriteUuid(typed.Goal_id.Uuid, goalId);
-    typed.Goal = goal ?? new @(goal_class)();
+    // Borrow caller-owned payload for native serialization so disposing the envelope leaves goal intact.
+    @(goal_class) owned = typed.Goal;
+    @(goal_class) borrowed = goal ?? new @(goal_class)();
+    typed.Goal = borrowed;
+    try
+    {
+      typed.WriteNativeMessage();
+    }
+    finally
+    {
+      typed.Goal = owned;
+      if (goal == null)
+      {
+        borrowed.Dispose();
+      }
+    }
   }
 
   public void ReadSendGoalRequest(Message request, out byte[] goalId, out @(goal_class) goal)
   {
     var typed = (@(sg_req_class))request;
     goalId = CopyUuid(typed.Goal_id.Uuid);
+    // Transfer ownership out of the temporary envelope before the envelope is disposed.
     goal = typed.Goal;
+    typed.Goal = null;
   }
 
   public Message CreateSendGoalResponse() => new @(sg_res_class)();
@@ -199,14 +216,31 @@ public sealed class @(action_class) : ROS2.IActionDefinition<@(goal_class), @(re
   {
     var typed = (@(gr_res_class))response;
     typed.Status = status;
-    typed.Result = result ?? new @(result_class)();
+    // Borrow caller/server-owned result so repeated GetResult replies keep the cached instance alive.
+    @(result_class) owned = typed.Result;
+    @(result_class) borrowed = result ?? new @(result_class)();
+    typed.Result = borrowed;
+    try
+    {
+      typed.WriteNativeMessage();
+    }
+    finally
+    {
+      typed.Result = owned;
+      if (result == null)
+      {
+        borrowed.Dispose();
+      }
+    }
   }
 
   public void ReadGetResultResponse(Message response, out sbyte status, out @(result_class) result)
   {
     var typed = (@(gr_res_class))response;
     status = typed.Status;
+    // Transfer ownership out of the temporary envelope before the envelope is disposed.
     result = typed.Result;
+    typed.Result = null;
   }
 
   public Message CreateFeedbackMessage() => new @(fb_msg_class)();
@@ -215,14 +249,31 @@ public sealed class @(action_class) : ROS2.IActionDefinition<@(goal_class), @(re
   {
     var typed = (@(fb_msg_class))message;
     WriteUuid(typed.Goal_id.Uuid, goalId);
-    typed.Feedback = feedback ?? new @(feedback_class)();
+    // Borrow caller-owned feedback so disposing the envelope leaves feedback intact.
+    @(feedback_class) owned = typed.Feedback;
+    @(feedback_class) borrowed = feedback ?? new @(feedback_class)();
+    typed.Feedback = borrowed;
+    try
+    {
+      typed.WriteNativeMessage();
+    }
+    finally
+    {
+      typed.Feedback = owned;
+      if (feedback == null)
+      {
+        borrowed.Dispose();
+      }
+    }
   }
 
   public void ReadFeedbackMessage(Message message, out byte[] goalId, out @(feedback_class) feedback)
   {
     var typed = (@(fb_msg_class))message;
     goalId = CopyUuid(typed.Goal_id.Uuid);
+    // Transfer ownership out of the temporary envelope before the envelope is disposed.
     feedback = typed.Feedback;
+    typed.Feedback = null;
   }
 }
 @[for ns in reversed(action.namespaced_type.namespaces)]@

@@ -42,6 +42,14 @@ namespace ROS2Test
       Assert.That(uuid.ToHexString(), Is.EqualTo("0102030405060708090a0b0c0d0e0f10"));
       ActionUuid copy = ActionUuid.FromBytes(uuid.ToBytes());
       Assert.That(copy, Is.EqualTo(uuid));
+
+      // default(ActionUuid) and ActionUuid.Zero must agree on both Equals and GetHashCode.
+      ActionUuid def = default(ActionUuid);
+      Assert.That(def.Equals(ActionUuid.Zero), Is.True);
+      Assert.That(def.GetHashCode(), Is.EqualTo(ActionUuid.Zero.GetHashCode()));
+      var map = new Dictionary<ActionUuid, int> { [ActionUuid.Zero] = 42 };
+      Assert.That(map.TryGetValue(def, out int value), Is.True);
+      Assert.That(value, Is.EqualTo(42));
     }
 
     [Test]
@@ -71,19 +79,33 @@ namespace ROS2Test
         using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_fib_server_" + Guid.NewGuid().ToString("N")))
         using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_fib_client_" + Guid.NewGuid().ToString("N")))
         {
+          Fibonacci_Goal receivedGoal = null;
+          var publishedFeedbacks = new List<Fibonacci_Feedback>();
+          Fibonacci_Result sentResult = null;
           var server = serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
             actionName,
-            (id, goal) => goal.Order >= 0 ? ActionGoalResponse.AcceptAndExecute : ActionGoalResponse.Reject,
+            (id, goal) =>
+            {
+              Assert.That(goal.IsDisposed, Is.False);
+              return goal.Order >= 0 ? ActionGoalResponse.AcceptAndExecute : ActionGoalResponse.Reject;
+            },
             handle =>
             {
+              Assert.That(handle.Goal.IsDisposed, Is.False);
+              receivedGoal = handle.Goal;
               var seq = new List<int> { 0, 1 };
               for (int i = 1; i < handle.Goal.Order; i++)
               {
                 seq.Add(seq[i] + seq[i - 1]);
-                handle.PublishFeedback(new Fibonacci_Feedback { Sequence = seq.ToArray() });
+                var fb = new Fibonacci_Feedback { Sequence = seq.ToArray() };
+                publishedFeedbacks.Add(fb);
+                handle.PublishFeedback(fb);
+                Assert.That(fb.IsDisposed, Is.False);
                 Thread.Sleep(5);
               }
-              handle.Succeed(new Fibonacci_Result { Sequence = seq.ToArray() });
+              sentResult = new Fibonacci_Result { Sequence = seq.ToArray() };
+              handle.Succeed(sentResult);
+              Assert.That(sentResult.IsDisposed, Is.False);
             });
           var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
           var nodes = new List<INode> { serverNode, clientNode };
@@ -91,19 +113,41 @@ namespace ROS2Test
           Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
 
           var feedbackSnapshots = new List<int[]>();
+          var sentGoal = new Fibonacci_Goal { Order = 5 };
           var goalTask = client.SendGoalAsync(
-            new Fibonacci_Goal { Order = 5 },
-            fb => { lock (feedbackSnapshots) { feedbackSnapshots.Add(fb.Sequence); } });
+            sentGoal,
+            fb =>
+            {
+              Assert.That(fb.IsDisposed, Is.False);
+              lock (feedbackSnapshots) { feedbackSnapshots.Add(fb.Sequence); }
+            });
+          Assert.That(sentGoal.IsDisposed, Is.False);
 
           SpinUntil(nodes, () => goalTask.IsCompleted, "goal response");
           var goalHandle = goalTask.GetAwaiter().GetResult();
           Assert.That(goalHandle.Accepted, Is.True);
+          Assert.That(goalHandle.StampSec, Is.GreaterThan(0));
 
           var resultTask = goalHandle.GetResultAsync();
           SpinUntil(nodes, () => resultTask.IsCompleted, "action result");
           var result = resultTask.GetAwaiter().GetResult();
           Assert.That(result.Status, Is.EqualTo(ActionGoalStatus.Succeeded));
+          Assert.That(result.Result.IsDisposed, Is.False);
           Assert.That(result.Result.Sequence, Is.EqualTo(new[] { 0, 1, 1, 2, 3, 5 }));
+          Assert.That(receivedGoal.IsDisposed, Is.False);
+          Assert.That(sentResult.IsDisposed, Is.False);
+          foreach (var fb in publishedFeedbacks)
+          {
+            Assert.That(fb.IsDisposed, Is.False);
+          }
+
+          // Re-requesting the cached terminal result must succeed (TerminalResult must not be disposed on first reply).
+          var secondResultTask = client.SendGetResultAsync(goalHandle.GoalId);
+          SpinUntil(nodes, () => secondResultTask.IsCompleted, "second action result");
+          var secondResult = secondResultTask.GetAwaiter().GetResult();
+          Assert.That(secondResult.Status, Is.EqualTo(ActionGoalStatus.Succeeded));
+          Assert.That(secondResult.Result.IsDisposed, Is.False);
+          Assert.That(secondResult.Result.Sequence, Is.EqualTo(new[] { 0, 1, 1, 2, 3, 5 }));
           lock (feedbackSnapshots)
           {
             Assert.That(feedbackSnapshots.Count, Is.GreaterThanOrEqualTo(1));
@@ -210,6 +254,66 @@ namespace ROS2Test
             missingClient.Dispose();
             Assert.Throws<ObjectDisposedException>(() => pendingOnDispose.GetAwaiter().GetResult());
           }
+        }
+      }
+      finally
+      {
+        if (Ros2cs.Ok())
+        {
+          Ros2cs.Shutdown();
+        }
+      }
+    }
+
+    [Test]
+    public void ExpiredGoalIsReclaimedAfterResultTimeout()
+    {
+      if (!Ros2cs.Ok())
+      {
+        Ros2cs.Init();
+      }
+      try
+      {
+        string actionName = "/ros2cs_action_expire_" + Guid.NewGuid().ToString("N");
+        using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_exp_server_" + Guid.NewGuid().ToString("N")))
+        using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_exp_client_" + Guid.NewGuid().ToString("N")))
+        {
+          serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
+            actionName,
+            (id, goal) => ActionGoalResponse.AcceptAndExecute,
+            handle => handle.Succeed(new Fibonacci_Result { Sequence = new[] { 0, 1 } }),
+            resultTimeout: TimeSpan.FromMilliseconds(200));
+
+          var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
+          var nodes = new List<INode> { serverNode, clientNode };
+          Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
+
+          var goalTask = client.SendGoalAsync(new Fibonacci_Goal { Order = 1 });
+          SpinUntil(nodes, () => goalTask.IsCompleted, "expire test goal accepted");
+          var goalHandle = goalTask.GetAwaiter().GetResult();
+          var resultTask = goalHandle.GetResultAsync();
+          SpinUntil(nodes, () => resultTask.IsCompleted, "expire test result");
+          Assert.That(resultTask.GetAwaiter().GetResult().Status, Is.EqualTo(ActionGoalStatus.Succeeded));
+
+          // Pump executor past resultTimeout so rcl_action_expire_goals removes the terminal goal.
+          var deadline = Stopwatch.StartNew();
+          ActionGoalStatus statusAfterExpire = ActionGoalStatus.Succeeded;
+          while (deadline.ElapsedMilliseconds < 5000)
+          {
+            Ros2cs.SpinOnce(nodes, 0.05);
+            if (deadline.ElapsedMilliseconds < 350)
+            {
+              continue;
+            }
+            var probeTask = client.SendGetResultAsync(goalHandle.GoalId);
+            SpinUntil(nodes, () => probeTask.IsCompleted, "expire probe result");
+            statusAfterExpire = probeTask.GetAwaiter().GetResult().Status;
+            if (statusAfterExpire == ActionGoalStatus.Unknown)
+            {
+              break;
+            }
+          }
+          Assert.That(statusAfterExpire, Is.EqualTo(ActionGoalStatus.Unknown));
         }
       }
       finally

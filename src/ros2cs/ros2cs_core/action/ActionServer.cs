@@ -36,17 +36,23 @@ namespace ROS2
       ActionServer<TAction, TGoal, TResult, TFeedback> server,
       ActionUuid goalId,
       TGoal goal,
-      IntPtr nativeHandle)
+      IntPtr nativeHandle,
+      int stampSec,
+      uint stampNanosec)
     {
       this.server = server;
       GoalId = goalId;
       Goal = goal;
       NativeHandle = nativeHandle;
+      StampSec = stampSec;
+      StampNanosec = stampNanosec;
       CachedStatus = ActionGoalStatus.Accepted;
     }
 
     public ActionUuid GoalId { get; }
     public TGoal Goal { get; }
+    public int StampSec { get; }
+    public uint StampNanosec { get; }
     public bool IsCancelRequested { get { return cancelRequested; } }
     public ActionGoalStatus Status { get { lock (server.Mutex) { return CachedStatus; } } }
     public bool IsActive

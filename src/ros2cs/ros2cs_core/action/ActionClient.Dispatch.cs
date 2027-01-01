@@ -14,6 +14,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using ROS2.Internal;
 
@@ -39,7 +40,6 @@ namespace ROS2
       {
         actionDef.WriteSendGoalRequest(req, rawId, goal);
         var internals = (MessageInternals)req;
-        internals.WriteNativeMessage();
 
         lock (mutex)
         {
@@ -184,32 +184,47 @@ namespace ROS2
 
     private void TakeStatuses()
     {
-      byte[] idBuf = new byte[MaxStatusEntries * 16];
-      sbyte[] stBuf = new sbyte[MaxStatusEntries];
       for (int n = 0; n < MaxEventsPerDirectDrain; n++)
       {
         lock (mutex)
         {
           if (disposed) { return; }
-          int ret = NativeRclActions.rclcs_action_take_status(
-            ref clientHandle, idBuf, stBuf, (UIntPtr)MaxStatusEntries, out UIntPtr total);
-          if (ret == RclActionRet.ClientTakeFailed) { return; }
-          if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
-          int count = Math.Min((int)total.ToUInt64(), MaxStatusEntries);
-          for (int i = 0; i < count; i++)
+          IntPtr idsPtr = IntPtr.Zero;
+          IntPtr statusesPtr = IntPtr.Zero;
+          try
           {
-            ActionUuid id = ActionUuid.FromBytesAt(idBuf, i * 16);
-            if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
+            int ret = NativeRclActions.rclcs_action_take_status(
+              ref clientHandle, out idsPtr, out statusesPtr, out UIntPtr totalU);
+            if (ret == RclActionRet.ClientTakeFailed) { return; }
+            if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+            int count = checked((int)totalU.ToUInt64());
+            if (count > 0 && idsPtr != IntPtr.Zero && statusesPtr != IntPtr.Zero)
             {
-              var status = (ActionGoalStatus)stBuf[i];
-              tracked.Handle.SetStatus(status);
-              if (status == ActionGoalStatus.Succeeded || status == ActionGoalStatus.Canceled || status == ActionGoalStatus.Aborted)
+              byte[] idBuf = new byte[count * 16];
+              byte[] stBuf = new byte[count];
+              Marshal.Copy(idsPtr, idBuf, 0, idBuf.Length);
+              Marshal.Copy(statusesPtr, stBuf, 0, stBuf.Length);
+              for (int i = 0; i < count; i++)
               {
-                // Drop terminal goals immediately so long-running clients do not accumulate entries.
-                tracked.FeedbackCallback = null;
-                trackedGoals.Remove(id);
+                ActionUuid id = ActionUuid.FromBytesAt(idBuf, i * 16);
+                if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
+                {
+                  var status = (ActionGoalStatus)(sbyte)stBuf[i];
+                  tracked.Handle.SetStatus(status);
+                  if (status == ActionGoalStatus.Succeeded || status == ActionGoalStatus.Canceled || status == ActionGoalStatus.Aborted)
+                  {
+                    // Drop terminal goals immediately so long-running clients do not accumulate entries.
+                    tracked.FeedbackCallback = null;
+                    trackedGoals.Remove(id);
+                  }
+                }
               }
             }
+          }
+          finally
+          {
+            if (idsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(idsPtr); }
+            if (statusesPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(statusesPtr); }
           }
         }
       }
@@ -249,7 +264,6 @@ namespace ROS2
 
     private void TakeCancelResponses()
     {
-      byte[] idBuf = new byte[MaxCancelEntries * 16];
       for (int n = 0; n < MaxEventsPerDirectDrain; n++)
       {
         TaskCompletionSource<ActionCancelResult> tcs = null;
@@ -258,19 +272,37 @@ namespace ROS2
         lock (mutex)
         {
           if (disposed) { return; }
-          int ret = NativeRclActions.rclcs_action_take_cancel_response(
-            ref clientHandle, ref header, out sbyte returnCode, idBuf, (UIntPtr)MaxCancelEntries, out UIntPtr total);
-          if (ret == RclActionRet.ClientTakeFailed) { return; }
-          if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
-          if (!pendingCancels.TryGetValue(header.sequence_number, out tcs)) { continue; }
-          pendingCancels.Remove(header.sequence_number);
-          int count = Math.Min((int)total.ToUInt64(), MaxCancelEntries);
-          var ids = new List<ActionUuid>(count);
-          for (int i = 0; i < count; i++)
+          IntPtr idsPtr = IntPtr.Zero;
+          IntPtr secsPtr = IntPtr.Zero;
+          IntPtr nsecsPtr = IntPtr.Zero;
+          try
           {
-            ids.Add(ActionUuid.FromBytesAt(idBuf, i * 16));
+            int ret = NativeRclActions.rclcs_action_take_cancel_response(
+              ref clientHandle, ref header, out sbyte returnCode,
+              out idsPtr, out secsPtr, out nsecsPtr, out UIntPtr totalU);
+            if (ret == RclActionRet.ClientTakeFailed) { return; }
+            if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+            if (!pendingCancels.TryGetValue(header.sequence_number, out tcs)) { continue; }
+            pendingCancels.Remove(header.sequence_number);
+            int count = checked((int)totalU.ToUInt64());
+            var ids = new List<ActionUuid>(count);
+            if (count > 0 && idsPtr != IntPtr.Zero)
+            {
+              byte[] idBuf = new byte[count * 16];
+              Marshal.Copy(idsPtr, idBuf, 0, idBuf.Length);
+              for (int i = 0; i < count; i++)
+              {
+                ids.Add(ActionUuid.FromBytesAt(idBuf, i * 16));
+              }
+            }
+            result = new ActionCancelResult((ActionCancelErrorCode)returnCode, ids);
           }
-          result = new ActionCancelResult((ActionCancelErrorCode)returnCode, ids);
+          finally
+          {
+            if (idsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(idsPtr); }
+            if (secsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(secsPtr); }
+            if (nsecsPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(nsecsPtr); }
+          }
         }
         tcs.TrySetResult(result);
       }

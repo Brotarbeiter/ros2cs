@@ -165,11 +165,19 @@ namespace ROS2
     internal static readonly SendCancelReqType rclcs_action_send_cancel_request = LoadBridge<SendCancelReqType>("rclcs_action_send_cancel_request");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int TakeCancelRespType(ref rcl_action_client_t client, ref rcl_rmw_request_id_t header, out sbyte returnCode, byte[] outGoalIds, UIntPtr maxGoals, out UIntPtr totalGoals);
+    internal delegate int NotifyGoalDoneType(ref rcl_action_server_t server);
+    internal static readonly NotifyGoalDoneType rcl_action_notify_goal_done = LoadAction<NotifyGoalDoneType>("rcl_action_notify_goal_done");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void FreeBufferType(IntPtr buffer);
+    internal static readonly FreeBufferType rclcs_action_free_buffer = LoadBridge<FreeBufferType>("rclcs_action_free_buffer");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int TakeCancelRespType(ref rcl_action_client_t client, ref rcl_rmw_request_id_t header, out sbyte returnCode, out IntPtr outGoalIds, out IntPtr outStampsSec, out IntPtr outStampsNanosec, out UIntPtr outCount);
     internal static readonly TakeCancelRespType rclcs_action_take_cancel_response = LoadBridge<TakeCancelRespType>("rclcs_action_take_cancel_response");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int TakeStatusType(ref rcl_action_client_t client, byte[] outGoalIds, sbyte[] outStatuses, UIntPtr maxEntries, out UIntPtr totalEntries);
+    internal delegate int TakeStatusType(ref rcl_action_client_t client, out IntPtr outGoalIds, out IntPtr outStatuses, out UIntPtr outCount);
     internal static readonly TakeStatusType rclcs_action_take_status = LoadBridge<TakeStatusType>("rclcs_action_take_status");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -181,11 +189,11 @@ namespace ROS2
     internal static readonly TakeCancelReqType rclcs_action_take_cancel_request = LoadBridge<TakeCancelReqType>("rclcs_action_take_cancel_request");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int ProcessCancelReqType(ref rcl_action_server_t server, byte[] goalId, int sec, uint nanosec, out sbyte returnCode, byte[] outGoalIds, UIntPtr maxGoals, out UIntPtr totalGoals);
+    internal delegate int ProcessCancelReqType(ref rcl_action_server_t server, byte[] goalId, int sec, uint nanosec, out sbyte returnCode, out IntPtr outGoalIds, out IntPtr outStampsSec, out IntPtr outStampsNanosec, out UIntPtr outCount);
     internal static readonly ProcessCancelReqType rclcs_action_process_cancel_request = LoadBridge<ProcessCancelReqType>("rclcs_action_process_cancel_request");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate int SendCancelRespType(ref rcl_action_server_t server, ref rcl_rmw_request_id_t header, sbyte returnCode, byte[] goalIds, UIntPtr goalCount);
+    internal delegate int SendCancelRespType(ref rcl_action_server_t server, ref rcl_rmw_request_id_t header, sbyte returnCode, byte[] goalIds, int[] stampsSec, uint[] stampsNanosec, UIntPtr goalCount);
     internal static readonly SendCancelRespType rclcs_action_send_cancel_response = LoadBridge<SendCancelRespType>("rclcs_action_send_cancel_response");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -193,7 +201,7 @@ namespace ROS2
     internal static readonly ExpireGoalsType rclcs_action_expire_goals = LoadBridge<ExpireGoalsType>("rclcs_action_expire_goals");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate IntPtr AcceptNewGoalType(ref rcl_action_server_t server, byte[] goalId, int sec, uint nanosec);
+    internal delegate IntPtr AcceptNewGoalType(ref rcl_action_server_t server, byte[] goalId, out int outSec, out uint outNanosec);
     internal static readonly AcceptNewGoalType rclcs_action_accept_new_goal = LoadBridge<AcceptNewGoalType>("rclcs_action_accept_new_goal");
   }
 }

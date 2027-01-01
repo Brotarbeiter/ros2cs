@@ -43,8 +43,7 @@ namespace ROS2
   public enum ActionGoalResponse
   {
     Reject = 0,
-    AcceptAndExecute = 1,
-    AcceptAndDefer = 2
+    AcceptAndExecute = 1
   }
 
   /// <summary>Decision returned by an action server cancel callback.</summary>
@@ -193,16 +192,13 @@ namespace ROS2
 
     public override int GetHashCode()
     {
-      if (bytes == null)
-      {
-        return 0;
-      }
       unchecked
       {
         int hash = 17;
         for (int i = 0; i < 16; i++)
         {
-          hash = (hash * 31) + bytes[i];
+          byte b = bytes == null ? (byte)0 : bytes[i];
+          hash = (hash * 31) + b;
         }
         return hash;
       }

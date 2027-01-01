@@ -126,6 +126,7 @@ endfunction()
 add_library(
   ros2cs_native SHARED
   native/abi_layout_checks.c
+  native/rcl_action_cancel_status.c
   native/rcl_action_native_interface.c
   native/rcl_native_interface.c
   native/rmw_native_interface.c
@@ -621,6 +622,8 @@ if(STANDALONE_BUILD)
   endif()
   
   if(UNIX)
+    # rcl_action pulls action_msgs into standalone/; include its transitive unique_identifier_msgs runtime too.
+    list(APPEND ros2_standalone_libs unique_identifier_msgs)
     # Fast DDS 3 renamed the CMake package; FastRTPS stays for distros that still ship Fast DDS 2.
     find_package(fastdds QUIET)
     if(fastdds_FOUND)
