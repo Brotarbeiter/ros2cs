@@ -243,13 +243,67 @@ namespace ROS2.Test
             Ros2cs.Init();
             using var emptyMultiNode = Ros2cs.CreateNode("guard_empty_multi_" + Guid.NewGuid().ToString("N"));
             var nodes = new List<INode> { emptyMultiNode };
-            Task multiSpinTask = Task.Run(() => Ros2cs.Spin(nodes, 5.0));
-            Thread.Sleep(150);
-            var shutdownWatch = Stopwatch.StartNew();
-            Ros2cs.Shutdown();
-            Assert.That(multiSpinTask.Wait(FastInterruptBudget), Is.True, "Shutdown did not wake idle multi-node Spin() promptly");
-            shutdownWatch.Stop();
-            Assert.That(shutdownWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+            using var firstMultiSpin = new ManualResetEventSlim(false);
+            Ros2cs.SpinSnapshotReadyHookForTests = () => firstMultiSpin.Set();
+            try
+            {
+                Task multiSpinTask = Task.Run(() => Ros2cs.Spin(nodes, 5.0));
+                Assert.That(firstMultiSpin.Wait(WaitActiveTimeout), Is.True, "multi-node Spin() did not enter SpinOnce");
+                Thread.Sleep(50);
+                var shutdownWatch = Stopwatch.StartNew();
+                Ros2cs.Shutdown();
+                Assert.That(multiSpinTask.Wait(FastInterruptBudget), Is.True, "Shutdown did not wake idle multi-node Spin() promptly");
+                shutdownWatch.Stop();
+                Assert.That(shutdownWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+            }
+            finally
+            {
+                Ros2cs.SpinSnapshotReadyHookForTests = null;
+            }
+        }
+
+        [Test]
+        public void WakeSpinBeforeSpinOnceRetainsSignalAndGuardWaitDisposeRaceIsSafe()
+        {
+            string previousFallback = Environment.GetEnvironmentVariable("ROS2CS_SPIN_FALLBACK");
+            if (Ros2cs.Ok()) { Ros2cs.Shutdown(); }
+            Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", "waitset");
+            try
+            {
+                Ros2cs.Init();
+                using var node = Ros2cs.CreateNode("guard_retain_" + Guid.NewGuid().ToString("N"));
+                node.CreateSubscription<std_msgs.msg.Int32>("guard_retain_t_" + Guid.NewGuid().ToString("N"), _ => { });
+                Ros2cs.WakeSpin();
+                var retainWatch = Stopwatch.StartNew();
+                Assert.That(Ros2cs.SpinOnce(node, 5.0), Is.True);
+                retainWatch.Stop();
+                Assert.That(retainWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+
+                // Race GuardCondition disposal against WaitSet.Wait under waitSetMutex synchronization.
+                WaitSet waitSet = Ros2cs.GetWaitSetForTests();
+                var gc = Ros2cs.CreateGuardCondition();
+                Assert.That(Ros2cs.TryEnterWaitSetMutex(true), Is.True);
+                Task disposeTask;
+                try
+                {
+                    waitSet.Resize(0, 0, 0, 1, 0, 0, 0);
+                    Assert.That(waitSet.TryAddGuardCondition(gc, out _), Is.EqualTo(AddResult.SUCCESS));
+                    disposeTask = Task.Run(() => gc.Dispose());
+                    Assert.That(disposeTask.Wait(50), Is.False, "GuardCondition.Dispose must wait for waitSetMutex");
+                    Assert.That(waitSet.Wait(TimeSpan.FromMilliseconds(50)), Is.False);
+                }
+                finally
+                {
+                    Ros2cs.ExitWaitSetMutex();
+                }
+                Assert.That(disposeTask.Wait(WaitActiveTimeout), Is.True);
+                Assert.That(gc.IsDisposed, Is.True);
+            }
+            finally
+            {
+                if (Ros2cs.Ok()) { Ros2cs.Shutdown(); }
+                Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
+            }
         }
 
         [Test]

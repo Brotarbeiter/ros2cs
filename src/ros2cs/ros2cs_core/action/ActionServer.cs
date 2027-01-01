@@ -63,9 +63,11 @@ namespace ROS2
       {
         lock (server.Mutex)
         {
-          return CachedStatus == ActionGoalStatus.Accepted
-            || CachedStatus == ActionGoalStatus.Executing
-            || CachedStatus == ActionGoalStatus.Canceling;
+          return !server.IsDisposedLocked
+            && NativeHandle != IntPtr.Zero
+            && (CachedStatus == ActionGoalStatus.Accepted
+              || CachedStatus == ActionGoalStatus.Executing
+              || CachedStatus == ActionGoalStatus.Canceling);
         }
       }
     }
@@ -113,7 +115,7 @@ namespace ROS2
     private const int MaxGoalsPerBatch = 64;
     private const int MaxEventsPerDirectDrain = 32;
 
-    private readonly TAction actionDef = new TAction();
+    private readonly TAction actionDef;
     private readonly Node node;
     private readonly Func<ActionUuid, TGoal, ActionGoalResponse> goalCallback;
     private readonly Action<ServerGoalHandle<TAction, TGoal, TResult, TFeedback>> executeCallback;
@@ -132,6 +134,7 @@ namespace ROS2
     public object Mutex { get { return mutex; } }
     public rcl_action_server_t Handle { get { return serverHandle; } }
     public bool IsDisposed { get { return disposed; } }
+    internal bool IsDisposedLocked { get { return disposed; } }
 
     internal ActionServer(
       string actionName,
@@ -149,7 +152,15 @@ namespace ROS2
     {
       if (string.IsNullOrEmpty(actionName))
       {
+        disposed = true;
+        GC.SuppressFinalize(this);
         throw new ArgumentException("Action name must not be null or empty.", nameof(actionName));
+      }
+      if (executeCallback == null && executeAsyncCallback == null)
+      {
+        disposed = true;
+        GC.SuppressFinalize(this);
+        throw new ArgumentNullException(nameof(executeCallback), "An execute callback must be provided.");
       }
       ActionName = actionName;
       this.node = node;
@@ -162,6 +173,7 @@ namespace ROS2
       long timeoutNs = ConvertResultTimeoutToNanoseconds(resultTimeout);
       try
       {
+        actionDef = new TAction();
         rcl_allocator_t allocator = NativeRcl.rcutils_get_default_allocator();
         clockHandle = NativeRclInterface.rclcs_ros_clock_create(ref allocator);
         if (clockHandle == IntPtr.Zero)
@@ -235,7 +247,7 @@ namespace ROS2
     {
       if (removeFromNode && !disposed)
       {
-        node.RemoveActionServer(this);
+        if (node != null) { node.RemoveActionServer(this); }
         return;
       }
 
@@ -255,7 +267,7 @@ namespace ROS2
         }
         goals.Clear();
 
-        if (!node.IsDisposed)
+        if (node != null && !node.IsDisposed)
         {
           int ret = NativeRclActions.rcl_action_server_fini(ref serverHandle, ref node.nodeHandle);
           if (disposing && ret != RclActionRet.Ok)

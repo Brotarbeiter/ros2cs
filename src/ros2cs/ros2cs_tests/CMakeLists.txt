@@ -99,7 +99,9 @@ if(BUILD_TESTING)
   set(TESTS_SRC
     src/AssemblyInfo.cs
     src/action/ActionTest.cs
+    src/action/ActionTest.CtorSafety.cs
     src/action/ActionTest.LifecycleAndFeedback.cs
+    src/action/ActionTest.ReviewFollowups.cs
     src/ClockTest.cs
     src/CreateNodeTest.cs
     src/GuardConditionTest.cs
@@ -123,6 +125,7 @@ if(BUILD_TESTING)
     src/lifecycle/NativeLifecycleContractTest.Shutdown.cs
     src/messages/MessagesTest.cs
     src/messages/MessagesTest.OwnershipAndNesting.cs
+    src/messages/MessagesTest.ArrayOwnership.cs
     src/messages/MessagesTest.Strings.cs
     src/native/NativeNodeAndServiceTest.cs
     src/native/NativePubSubAndWaitSetTest.cs

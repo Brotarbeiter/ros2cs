@@ -131,6 +131,76 @@ namespace ROS2.TestNativeMethods
         }
 
         [Test]
+        public void NativeLayoutOffsetsMatchAbiChecks()
+        {
+            if (IntPtr.Size != 8)
+            {
+                Assert.Ignore("64-bit ABI offset assertions apply only on 64-bit runtimes.");
+            }
+            Assert.That(Marshal.SizeOf<rcl_allocator_t>(), Is.EqualTo(40));
+            Assert.That(Marshal.OffsetOf<rcl_allocator_t>("allocate").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_allocator_t>("deallocate").ToInt32(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_allocator_t>("reallocate").ToInt32(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<rcl_allocator_t>("zero_allocate").ToInt32(), Is.EqualTo(24));
+            Assert.That(Marshal.OffsetOf<rcl_allocator_t>("state").ToInt32(), Is.EqualTo(32));
+
+            Assert.That(Marshal.SizeOf<rcl_arguments_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_arguments_t>("impl").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.SizeOf<rcl_init_options_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_init_options_t>("impl").ToInt32(), Is.EqualTo(0));
+
+            Assert.That(Marshal.SizeOf<rcl_context_t>(), Is.EqualTo(24));
+            Assert.That(Marshal.OffsetOf<rcl_context_t>("global_arguments").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_context_t>("impl").ToInt32(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_context_t>("instance_id_storage").ToInt32(), Is.EqualTo(16));
+
+            Assert.That(Marshal.SizeOf<rcl_node_t>(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<rcl_node_t>("context").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_node_t>("impl").ToInt32(), Is.EqualTo(8));
+
+            Assert.That(Marshal.SizeOf<rcl_guard_condition_t>(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<rcl_guard_condition_t>("context").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_guard_condition_t>("impl").ToInt32(), Is.EqualTo(8));
+
+            Assert.That(Marshal.SizeOf<rcl_publisher_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_publisher_t>("impl").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.SizeOf<rcl_subscription_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_subscription_t>("impl").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.SizeOf<rcl_client_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_client_t>("impl").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.SizeOf<rcl_service_t>(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_service_t>("impl").ToInt32(), Is.EqualTo(0));
+
+            Assert.That(Marshal.SizeOf<rcl_rmw_request_id_t>(), Is.EqualTo(24));
+            Assert.That(Marshal.OffsetOf<rcl_rmw_request_id_t>("writer_guid_0").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_rmw_request_id_t>("writer_guid_1").ToInt32(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_rmw_request_id_t>("sequence_number").ToInt32(), Is.EqualTo(16));
+
+            Assert.That(Marshal.SizeOf<rcl_wait_set_t>(), Is.EqualTo(104));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("subscriptions").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_subscriptions").ToInt32(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("guard_conditions").ToInt32(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_guard_conditions").ToInt32(), Is.EqualTo(24));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("timers").ToInt32(), Is.EqualTo(32));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_timers").ToInt32(), Is.EqualTo(40));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("clients").ToInt32(), Is.EqualTo(48));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_clients").ToInt32(), Is.EqualTo(56));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("services").ToInt32(), Is.EqualTo(64));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_services").ToInt32(), Is.EqualTo(72));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("events").ToInt32(), Is.EqualTo(80));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("size_of_events").ToInt32(), Is.EqualTo(88));
+            Assert.That(Marshal.OffsetOf<rcl_wait_set_t>("impl").ToInt32(), Is.EqualTo(96));
+
+            Assert.That(Marshal.SizeOf<rcl_clock_t>(), Is.EqualTo(80));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("type").ToInt32(), Is.EqualTo(0));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("jump_callbacks").ToInt32(), Is.EqualTo(8));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("num_jump_callbacks").ToInt32(), Is.EqualTo(16));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("get_now").ToInt32(), Is.EqualTo(24));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("data").ToInt32(), Is.EqualTo(32));
+            Assert.That(Marshal.OffsetOf<rcl_clock_t>("allocator").ToInt32(), Is.EqualTo(40));
+        }
+
+        [Test]
         public void InitOptionsInit()
         {
             rcl_init_options_t init_options = NativeRcl.rcl_get_zero_initialized_init_options();

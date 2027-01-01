@@ -305,10 +305,20 @@ namespace ROS2
             {
               return false;
             }
+            bool pendingTerminalDrain = false;
+            for (int i = 0; i < actionClientCount; i++)
+            {
+              if (allActionClients[i].HasPendingTerminalDrain)
+              {
+                pendingTerminalDrain = true;
+                break;
+              }
+            }
+            TimeSpan waitTimeout = pendingTerminalDrain ? TimeSpan.Zero : TimeSpan.FromSeconds(timeoutSec);
             try
             {
               waitSetWaitActive = true;
-              success = WaitSet.Wait(TimeSpan.FromSeconds(timeoutSec));
+              success = WaitSet.Wait(waitTimeout);
             }
             catch (WaitSetEmptyException)
             {
@@ -338,6 +348,23 @@ namespace ROS2
                 WaitSet,
                 allActionClients, actionClientCount, actionClientReady,
                 allActionServers, actionServerCount, actionServerReady);
+            }
+            else if (pendingTerminalDrain)
+            {
+              // Multi-node concurrent Spin can consume the global WakeSpin guard; ensure pending drains still run.
+              ClearSnapshot(allSubscriptions, subscriptionCount);
+              ClearSnapshot(allClients, clientCount);
+              ClearSnapshot(allServices, serviceCount);
+              subscriptionCount = 0;
+              clientCount = 0;
+              serviceCount = 0;
+              ClearSnapshotTail(allActionServers, 0, actionServerCount);
+              actionServerCount = 0;
+              if (actionClientCount > 0)
+              {
+                actionClientReady = new ActionClientReadyState[actionClientCount];
+              }
+              success = true;
             }
           }
         }
