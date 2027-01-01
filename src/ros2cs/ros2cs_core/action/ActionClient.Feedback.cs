@@ -45,13 +45,15 @@ namespace ROS2
     internal bool MarkTerminalPendingDrainForTests(ActionUuid id)
     {
       bool marked = false;
+      List<ActionUuid> truncatedIds = null;
       lock (mutex)
       {
         if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
         {
-          marked = RetireTerminalGoalLocked(id, tracked, drainReachedEmpty: false);
+          marked = RetireTerminalGoalLocked(id, tracked, drainReachedEmpty: false, ref truncatedIds);
         }
       }
+      LogTruncatedFeedbackWarnings(truncatedIds);
       if (marked) { Ros2cs.WakeSpin(); }
       return marked;
     }
@@ -226,16 +228,28 @@ namespace ROS2
 
     // Terminal goals drain at most MaxTerminalDrainBatches bounded batches (64 messages / 5 ms each)
     // so sustained feedback floods cannot starve execution or retain callbacks indefinitely.
-    // If a large backlog still remains after the cap, the callback is retired and a warning is logged.
-    private bool RetireTerminalGoalLocked(ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty)
+    // Callers log warnings outside mutex so user logger callbacks cannot invert ActionClient/waitSetMutex lock order.
+    private static void LogTruncatedFeedbackWarnings(List<ActionUuid> truncatedIds)
+    {
+      if (truncatedIds == null) { return; }
+      var logger = Ros2csLogger.GetInstance();
+      for (int i = 0; i < truncatedIds.Count; i++)
+      {
+        logger.LogWarning(
+          "ActionClient retiring terminal goal " + truncatedIds[i].ToHexString() +
+          " after " + MaxTerminalDrainBatches + " bounded feedback drain batches; remaining queued feedback may be dropped.");
+      }
+    }
+
+    private bool RetireTerminalGoalLocked(
+      ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty, ref List<ActionUuid> truncatedIds)
     {
       if (drainReachedEmpty || tracked.TerminalDrainBatches >= MaxTerminalDrainBatches)
       {
         if (!drainReachedEmpty)
         {
-          Ros2csLogger.GetInstance().LogWarning(
-            "ActionClient retiring terminal goal " + id.ToHexString() +
-            " after " + MaxTerminalDrainBatches + " bounded feedback drain batches; remaining queued feedback may be dropped.");
+          if (truncatedIds == null) { truncatedIds = new List<ActionUuid>(); }
+          truncatedIds.Add(id);
         }
         tracked.FeedbackCallback = null;
         trackedGoals.Remove(id);
@@ -247,7 +261,7 @@ namespace ROS2
       return true;
     }
 
-    private bool RetireDrainedTerminalGoalsLocked(bool reachedEmpty)
+    private bool RetireDrainedTerminalGoalsLocked(bool reachedEmpty, ref List<ActionUuid> truncatedIds)
     {
       List<ActionUuid> toRemove = null;
       bool stillPending = false;
@@ -263,9 +277,8 @@ namespace ROS2
               stillPending = true;
               continue;
             }
-            Ros2csLogger.GetInstance().LogWarning(
-              "ActionClient retiring terminal goal " + pair.Key.ToHexString() +
-              " after " + MaxTerminalDrainBatches + " bounded feedback drain batches; remaining queued feedback may be dropped.");
+            if (truncatedIds == null) { truncatedIds = new List<ActionUuid>(); }
+            truncatedIds.Add(pair.Key);
           }
           pair.Value.FeedbackCallback = null;
           if (toRemove == null) { toRemove = new List<ActionUuid>(); }
