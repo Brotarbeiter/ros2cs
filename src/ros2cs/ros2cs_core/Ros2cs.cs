@@ -50,7 +50,7 @@ namespace ROS2
     private static readonly object mutex = new object();
     // Guards native context validation/finalization without participating in node lock ordering.
     private static readonly object contextMutex = new object();
-    // Wait set access is serialized separately so shutdown waits for at most the active SpinOnce timeout.
+    // Wait set access is serialized separately; Shutdown triggers WakeSpin() to interrupt active waits promptly.
     private static readonly object waitSetMutex = new object();
     private const int FinalizerWaitSetMutexTimeoutMs = 100;
     [ThreadStatic]
@@ -86,6 +86,11 @@ namespace ROS2
       new Lazy<string>(() => Utils.PtrToString(NativeRmwInterface.rmw_native_interface_get_implementation_identifier()));
     private const string DirectSpinFallbackEnvVar = "ROS2CS_SPIN_FALLBACK";
     private static WaitSet WaitSet;
+    private static readonly AutoResetEvent directSpinWakeEvent = new AutoResetEvent(false);
+    private static readonly object emptySpinWakeLock = new object();
+    private static long emptySpinWakeGeneration;
+    private static readonly List<GuardCondition> guardConditions = new List<GuardCondition>();
+    private static volatile GuardCondition spinWakeupGuardCondition;
     private static bool destructorFinalizerSuppressed;
     private static volatile bool useDirectSpinFallback;
     private static volatile string directSpinFallbackReason;
@@ -152,6 +157,87 @@ namespace ROS2
     public static string GetRMWImplementation()
     {
       return RmwImplementation.Value;
+    }
+
+    /// <summary>Create an internal guard condition bound to the active Ros2cs context.</summary>
+    /// <remarks>
+    /// Kept internal because user callers cannot attach custom guard conditions to the process wait set;
+    /// use <see cref="WakeSpin"/> to interrupt waiting spin threads.
+    /// Call <see cref="GuardCondition.Dispose"/> to release it early; any remaining live guard
+    /// conditions are disposed automatically by <see cref="Shutdown"/> before context finalization.
+    /// </remarks>
+    internal static GuardCondition CreateGuardCondition()
+    {
+      lock (mutex)
+      {
+        if (!initialized || contextFinalized)
+        {
+          throw new InvalidOperationException("Ros2cs must be initialized before creating a GuardCondition.");
+        }
+        var guardCondition = new GuardCondition(ref global_context, UnregisterGuardCondition);
+        guardConditions.Add(guardCondition);
+        return guardCondition;
+      }
+    }
+
+    /// <summary>
+    /// Wake any active <see cref="SpinOnce(INode,double)"/> or <see cref="Spin(INode,double)"/>
+    /// wait immediately in both wait-set and direct-spin modes.
+    /// </summary>
+    /// <remarks>
+    /// Safe to call from any thread, including concurrently with shutdown.
+    /// If called while no <see cref="SpinOnce(INode,double)"/> is waiting, the wakeup signal is
+    /// retained so the next wait-set or direct <see cref="SpinOnce(INode,double)"/> with registered
+    /// entities returns immediately.
+    /// </remarks>
+    public static void WakeSpin()
+    {
+      GuardCondition wakeup = spinWakeupGuardCondition;
+      if (wakeup != null)
+      {
+        wakeup.TryTrigger();
+      }
+      directSpinWakeEvent.Set();
+      lock (emptySpinWakeLock)
+      {
+        emptySpinWakeGeneration++;
+        Monitor.PulseAll(emptySpinWakeLock);
+      }
+    }
+
+    private static long ReadEmptySpinWakeGeneration()
+    {
+      lock (emptySpinWakeLock)
+      {
+        return emptySpinWakeGeneration;
+      }
+    }
+
+    private static void SleepForEmptySpin(long wakeGeneration, double timeoutSec)
+    {
+      if (!initialized || timeoutSec <= 0)
+      {
+        return;
+      }
+
+      // Use a dedicated leaf lock + generation counter so idle Spin() threads wake immediately
+      // on WakeSpin()/Shutdown() without stealing directSpinWakeEvent signals.
+      lock (emptySpinWakeLock)
+      {
+        if (!initialized || emptySpinWakeGeneration != wakeGeneration)
+        {
+          return;
+        }
+        Monitor.Wait(emptySpinWakeLock, TimeSpan.FromSeconds(timeoutSec));
+      }
+    }
+
+    private static void UnregisterGuardCondition(GuardCondition guardCondition)
+    {
+      lock (mutex)
+      {
+        guardConditions.Remove(guardCondition);
+      }
     }
 
     /// <summary> Whether ros2 C# is initialized </summary>

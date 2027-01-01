@@ -33,9 +33,8 @@ namespace ROS2
     /// executed (a callback for each subscription that received a message) or after a timeout.
     /// Note that you don't need to spin if you are only publishing (like in ros2).
     /// Only subscriptions are executed currently, no timers or other executables.
-    /// Shutdown waits for an in-flight wait-set wait to return, so shutdown latency can be up to
-    /// timeoutSec. If no entities are registered, SpinOnce returns immediately and Shutdown does not
-    /// wait for the caller-side empty-spin sleep. </remarks>
+    /// Shutdown triggers <see cref="WakeSpin"/> to interrupt in-flight waits and idle empty-node
+    /// sleeps promptly instead of waiting for timeoutSec. </remarks>
     /// <param name="node"> A node to spin on </param>
     /// <param name="timeoutSec"> Maximum time to wait for execution item (e. g. subscription) </param>
     public static void Spin(INode node, double timeoutSec = 0.1)
@@ -43,28 +42,30 @@ namespace ROS2
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
+        long wakeGeneration = ReadEmptySpinWakeGeneration();
         if (!SpinOnce(node, timeoutSec))
         {
-          // No entities registered; sleep to avoid busy-waiting before retrying.
-          Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
+          // No entities registered; wait interruptibly so WakeSpin/Shutdown exit promptly.
+          SleepForEmptySpin(wakeGeneration, timeoutSec);
         }
       }
     }
 
     /// <summary> Spin overload for multiple nodes </summary>
-    /// <remarks> This overload saves on implicit List creation. Shutdown waits for an in-flight
-    /// wait-set wait to return, so shutdown latency can be up to timeoutSec. Empty-spin sleeps are
-    /// outside the shutdown serialization path. </remarks>
+    /// <remarks> This overload saves on implicit List creation. Shutdown triggers
+    /// <see cref="WakeSpin"/> to interrupt in-flight waits and idle empty-node sleeps promptly
+    /// instead of waiting for timeoutSec. </remarks>
     /// <see cref="Spin(INode,double)"/>
     public static void Spin(List<INode> nodes, double timeoutSec = 0.1)
     {
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
+        long wakeGeneration = ReadEmptySpinWakeGeneration();
         if (!SpinOnce(nodes, timeoutSec))
         {
-          // No entities registered; sleep to avoid busy-waiting before retrying.
-          Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
+          // No entities registered; wait interruptibly so WakeSpin/Shutdown exit promptly.
+          SleepForEmptySpin(wakeGeneration, timeoutSec);
         }
       }
     }
@@ -81,8 +82,9 @@ namespace ROS2
     }
 
     /// <summary> SpinOnce overload for multiple nodes </summary>
-    /// <remarks> This overload saves on implicit List creation. Shutdown waits for an in-flight
-    /// spin wait to return, so shutdown latency can be up to timeoutSec. </remarks>
+    /// <remarks> This overload saves on implicit List creation. Shutdown triggers
+    /// <see cref="WakeSpin"/> to interrupt in-flight waits promptly instead of waiting for
+    /// timeoutSec. </remarks>
     /// <returns> Whether the wait set was populated and waited on. Timeout with entities returns true. </returns>
     /// <see cref="SpinOnce(INode,double)"/>
     public static bool SpinOnce(List<INode> nodes, double timeoutSec = 0.1)
@@ -213,8 +215,9 @@ namespace ROS2
               return false;
             }
 
+            GuardCondition wakeGuard = spinWakeupGuardCondition;
             ulong totalSub = (ulong)subscriptionCount;
-            ulong totalGuard = 0;
+            ulong totalGuard = wakeGuard != null ? 1UL : 0UL;
             ulong totalTimer = 0;
             ulong totalCli = (ulong)clientCount;
             ulong totalSrv = (ulong)serviceCount;
@@ -231,6 +234,11 @@ namespace ROS2
               (ulong)actionClientCount,
               (ulong)actionServerCount
             );
+            if (wakeGuard != null)
+            {
+              AddResult guardResult = WaitSet.TryAddGuardCondition(wakeGuard, out _);
+              ThrowIfWaitSetFull(guardResult, "guard_condition");
+            }
             int registeredSubscriptionCount = 0;
             for (int i = 0; i < subscriptionCount; i++)
             {
@@ -292,6 +300,11 @@ namespace ROS2
               WaitSet,
               allActionClients, ref actionClientCount,
               allActionServers, ref actionServerCount);
+            if (subscriptionCount == 0 && clientCount == 0 && serviceCount == 0
+                && actionClientCount == 0 && actionServerCount == 0)
+            {
+              return false;
+            }
             try
             {
               waitSetWaitActive = true;

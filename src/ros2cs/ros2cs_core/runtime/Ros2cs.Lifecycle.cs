@@ -58,6 +58,8 @@ namespace ROS2
           try
           {
             WaitSet = new WaitSet(ref global_context, default_allocator);
+            directSpinWakeEvent.Reset();
+            spinWakeupGuardCondition = new GuardCondition(ref global_context, null);
             if (NativeLifecycleFaultInjection.Decide(NativeLifecycleCall.InitCompletion, null) != NativeLifecycleFault.None)
             {
               throw new InvalidOperationException("Injected failure after the wait set was created.");
@@ -199,6 +201,8 @@ namespace ROS2
             Ros2csLogger.GetInstance().LogInfo("Ros2cs shutdown");
           }
 
+          // Interrupt any in-flight rcl_wait or direct-spin sleep before blocking on waitSetMutex.
+          WakeSpin();
           return ContinueShutdown(out error);
         }
         finally
@@ -244,6 +248,37 @@ namespace ROS2
           finally
           {
             WaitSet = null;
+          }
+        }
+
+        GuardCondition wakeup = spinWakeupGuardCondition;
+        spinWakeupGuardCondition = null;
+        if (wakeup != null)
+        {
+          try
+          {
+            wakeup.Dispose();
+          }
+          catch (Exception e)
+          {
+            AddTerminalShutdownError(ref attemptErrors, e);
+          }
+        }
+
+        if (guardConditions.Count > 0)
+        {
+          GuardCondition[] remainingGuards = guardConditions.ToArray();
+          guardConditions.Clear();
+          foreach (GuardCondition guard in remainingGuards)
+          {
+            try
+            {
+              guard.Dispose();
+            }
+            catch (Exception e)
+            {
+              AddTerminalShutdownError(ref attemptErrors, e);
+            }
           }
         }
       }

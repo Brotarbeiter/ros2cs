@@ -54,11 +54,13 @@ namespace ROS2
 
         storageSynchronized = false;
         rcl_subscription_t[] newSub = null;
+        rcl_guard_condition_t[] newGuard = null;
         rcl_client_t[] newCli = null;
         rcl_service_t[] newSrv = null;
         rcl_action_client_t[] newActCli = null;
         rcl_action_server_t[] newActSrv = null;
         GCHandle newSubPin = default(GCHandle);
+        GCHandle newGuardPin = default(GCHandle);
         GCHandle newCliPin = default(GCHandle);
         GCHandle newSrvPin = default(GCHandle);
         GCHandle newActCliPin = default(GCHandle);
@@ -66,6 +68,7 @@ namespace ROS2
         try
         {
           newSub = CreatePinnedStorage<rcl_subscription_t>(subscriptionCount, out newSubPin);
+          newGuard = CreatePinnedStorage<rcl_guard_condition_t>(guardConditionCount, out newGuardPin);
           newCli = CreatePinnedStorage<rcl_client_t>(clientCount, out newCliPin);
           newSrv = CreatePinnedStorage<rcl_service_t>(serviceCount, out newSrvPin);
           newActCli = CreatePinnedStorage<rcl_action_client_t>(actionClientCount, out newActCliPin);
@@ -83,6 +86,7 @@ namespace ROS2
         catch
         {
           ReleasePin(ref newSubPin);
+          ReleasePin(ref newGuardPin);
           ReleasePin(ref newCliPin);
           ReleasePin(ref newSrvPin);
           ReleasePin(ref newActCliPin);
@@ -92,11 +96,13 @@ namespace ROS2
 
         ReleaseHandleStorage();
         subscriptionStorage = newSub;
+        guardConditionStorage = newGuard;
         clientStorage = newCli;
         serviceStorage = newSrv;
         actionClientStorage = newActCli;
         actionServerStorage = newActSrv;
         subscriptionStoragePin = newSubPin;
+        guardConditionStoragePin = newGuardPin;
         clientStoragePin = newCliPin;
         serviceStoragePin = newSrvPin;
         actionClientStoragePin = newActCliPin;

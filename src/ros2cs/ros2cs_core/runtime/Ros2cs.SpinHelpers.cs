@@ -31,7 +31,7 @@ namespace ROS2
         return;
       }
 
-      Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
+      directSpinWakeEvent.WaitOne(TimeSpan.FromSeconds(timeoutSec));
     }
 
     /// <summary>Use a bounded direct take loop when explicitly requested or for known preview distro instability.</summary>

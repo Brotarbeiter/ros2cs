@@ -205,5 +205,58 @@ namespace ROS2
         }
       }
     }
+
+    /// <summary>Register a live guard condition handle in the current wait set.</summary>
+    internal AddResult TryAddGuardCondition(GuardCondition guardCondition, out ulong index)
+    {
+      lock (mutex)
+      {
+        if (disposed)
+        {
+          index = default(ulong);
+          return AddResult.DISPOSED;
+        }
+
+        UIntPtr native_index = default(UIntPtr);
+        int ret;
+        lock (guardCondition.Mutex)
+        {
+          if (guardCondition.IsDisposed)
+          {
+            index = default(ulong);
+            return AddResult.DISPOSED;
+          }
+
+          if (!TryGetNextStorageSlot(guardConditionStorage, ref guardConditionStorageIndex, out int storageIndex))
+          {
+            index = default(ulong);
+            return AddResult.FULL;
+          }
+
+          guardConditionStorage[storageIndex] = guardCondition.Handle;
+          ret = NativeRcl.rcl_wait_set_add_guard_condition(
+            ref Handle,
+            ref guardConditionStorage[storageIndex],
+            ref native_index
+          );
+          if ((RCLReturnEnum)ret != RCLReturnEnum.RCL_RET_OK)
+          {
+            guardConditionStorageIndex--;
+          }
+        }
+
+        if ((RCLReturnEnum)ret == RCLReturnEnum.RCL_RET_WAIT_SET_FULL)
+        {
+          index = default(ulong);
+          return AddResult.FULL;
+        }
+        else
+        {
+          Utils.CheckReturnEnum(ret);
+          index = native_index.ToUInt64();
+          return AddResult.SUCCESS;
+        }
+      }
+    }
   }
 }

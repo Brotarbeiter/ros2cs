@@ -88,6 +88,14 @@ namespace ROS2
     private IntPtr impl;
   }
 
+  /// <summary>Managed mirror of rcl_guard_condition_t with explicit native field order.</summary>
+  [StructLayout(LayoutKind.Sequential)]
+  public struct rcl_guard_condition_t
+  {
+    private IntPtr context;
+    private IntPtr impl;
+  }
+
   /// <summary>Managed mirror of rcl_publisher_t with explicit native field order.</summary>
   [StructLayout(LayoutKind.Sequential)]
   public struct rcl_publisher_t
@@ -135,7 +143,7 @@ namespace ROS2
     internal IntPtr subscriptions;
     // Native size_t fields are mirrored with UIntPtr.
     internal UIntPtr size_of_subscriptions;
-    private IntPtr guard_conditions;
+    internal IntPtr guard_conditions;
     internal UIntPtr size_of_guard_conditions;
     private IntPtr timers;
     internal UIntPtr size_of_timers;

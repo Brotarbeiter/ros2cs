@@ -177,6 +177,7 @@ set(CS_SOURCES
   ${CS_NATIVE}
   ${CS_UTILS}
   Clock.cs
+  GuardCondition.cs
   action/ActionClient.cs
   action/ActionClient.Dispatch.cs
   action/ActionServer.cs

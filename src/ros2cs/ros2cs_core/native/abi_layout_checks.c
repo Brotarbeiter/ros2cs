@@ -69,6 +69,10 @@ CHECK_SIZE(rcl_node_t, 16);
 CHECK_OFFSET(rcl_node_t, context, 0);
 CHECK_OFFSET(rcl_node_t, impl, 8);
 
+CHECK_SIZE(rcl_guard_condition_t, 16);
+CHECK_OFFSET(rcl_guard_condition_t, context, 0);
+CHECK_OFFSET(rcl_guard_condition_t, impl, 8);
+
 CHECK_SIZE(rcl_publisher_t, 8);
 CHECK_OFFSET(rcl_publisher_t, impl, 0);
 

@@ -141,6 +141,8 @@ namespace ROS2
       {
         case WaitSetEntityKind.Subscription:
           return GetArrayElementAddress(subscriptionStoragePin, subscriptionStorage, elementIndex);
+        case WaitSetEntityKind.GuardCondition:
+          return GetArrayElementAddress(guardConditionStoragePin, guardConditionStorage, elementIndex);
         case WaitSetEntityKind.Client:
           return GetArrayElementAddress(clientStoragePin, clientStorage, elementIndex);
         case WaitSetEntityKind.Service:
@@ -156,6 +158,8 @@ namespace ROS2
       {
         case WaitSetEntityKind.Subscription:
           return Handle.subscriptions;
+        case WaitSetEntityKind.GuardCondition:
+          return Handle.guard_conditions;
         case WaitSetEntityKind.Client:
           return Handle.clients;
         case WaitSetEntityKind.Service:
@@ -171,6 +175,8 @@ namespace ROS2
       {
         case WaitSetEntityKind.Subscription:
           return Handle.size_of_subscriptions.ToUInt64();
+        case WaitSetEntityKind.GuardCondition:
+          return Handle.size_of_guard_conditions.ToUInt64();
         case WaitSetEntityKind.Client:
           return Handle.size_of_clients.ToUInt64();
         case WaitSetEntityKind.Service:
@@ -192,6 +198,7 @@ namespace ROS2
     private void ResetStorageCursors()
     {
       subscriptionStorageIndex = 0;
+      guardConditionStorageIndex = 0;
       clientStorageIndex = 0;
       serviceStorageIndex = 0;
       ResetActionStorage();
@@ -200,9 +207,11 @@ namespace ROS2
     private void ReleaseHandleStorage()
     {
       ReleasePin(ref subscriptionStoragePin);
+      ReleasePin(ref guardConditionStoragePin);
       ReleasePin(ref clientStoragePin);
       ReleasePin(ref serviceStoragePin);
       subscriptionStorage = null;
+      guardConditionStorage = null;
       clientStorage = null;
       serviceStorage = null;
       storageSynchronized = false;

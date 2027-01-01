@@ -102,6 +102,7 @@ if(BUILD_TESTING)
     src/action/ActionTest.LifecycleAndFeedback.cs
     src/ClockTest.cs
     src/CreateNodeTest.cs
+    src/GuardConditionTest.cs
     src/InitShutdownTest.cs
     src/LargeMessageTest.cs
     src/NodeTest.cs

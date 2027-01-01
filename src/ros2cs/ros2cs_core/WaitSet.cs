@@ -38,6 +38,7 @@ namespace ROS2
   internal enum WaitSetEntityKind
   {
     Subscription,
+    GuardCondition,
     Client,
     Service
   }
@@ -51,6 +52,8 @@ namespace ROS2
   {
     internal ulong SubscriptionCount {get { return Handle.size_of_subscriptions.ToUInt64(); }}
 
+    internal ulong GuardConditionCount {get { return Handle.size_of_guard_conditions.ToUInt64(); }}
+
     internal ulong ClientCount {get { return Handle.size_of_clients.ToUInt64(); }}
 
     internal ulong ServiceCount {get { return Handle.size_of_services.ToUInt64(); }}
@@ -59,12 +62,15 @@ namespace ROS2
     private readonly object mutex = new object();
     private volatile bool disposed;
     private rcl_subscription_t[] subscriptionStorage;
+    private rcl_guard_condition_t[] guardConditionStorage;
     private rcl_client_t[] clientStorage;
     private rcl_service_t[] serviceStorage;
     private GCHandle subscriptionStoragePin;
+    private GCHandle guardConditionStoragePin;
     private GCHandle clientStoragePin;
     private GCHandle serviceStoragePin;
     private int subscriptionStorageIndex;
+    private int guardConditionStorageIndex;
     private int clientStorageIndex;
     private int serviceStorageIndex;
     private bool storageSynchronized = true;

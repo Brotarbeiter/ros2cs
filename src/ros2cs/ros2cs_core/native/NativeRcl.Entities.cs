@@ -204,6 +204,25 @@ namespace ROS2
       LoadRclDelegate<WaitSetAddServiceType>("rcl_wait_set_add_service");
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    // UIntPtr mirrors the native size_t output index.
+    internal delegate int WaitSetAddGuardConditionType(
+      ref rcl_wait_set_t wait_set,
+      ref rcl_guard_condition_t guard_condition,
+      ref UIntPtr index);
+    internal static WaitSetAddGuardConditionType rcl_wait_set_add_guard_condition =
+      LoadRclDelegate<WaitSetAddGuardConditionType>("rcl_wait_set_add_guard_condition");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int GuardConditionFiniType(ref rcl_guard_condition_t guard_condition);
+    internal static GuardConditionFiniType rcl_guard_condition_fini =
+      LoadRclDelegate<GuardConditionFiniType>("rcl_guard_condition_fini");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int TriggerGuardConditionType(ref rcl_guard_condition_t guard_condition);
+    internal static TriggerGuardConditionType rcl_trigger_guard_condition =
+      LoadRclDelegate<TriggerGuardConditionType>("rcl_trigger_guard_condition");
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int WaitType(ref rcl_wait_set_t wait_set, long timeout);
     internal static WaitType rcl_wait =
       LoadRclDelegate<WaitType>("rcl_wait");
