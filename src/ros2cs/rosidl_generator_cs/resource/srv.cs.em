@@ -361,8 +361,40 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
   }
 @[if has_nested_fixed_array]@
 
+  private sealed class ReferenceEqualityComparer : System.Collections.Generic.IEqualityComparer<object>
+  {
+    internal static readonly ReferenceEqualityComparer Instance = new ReferenceEqualityComparer();
+    public new bool Equals(object x, object y) => object.ReferenceEquals(x, y);
+    public int GetHashCode(object obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+  }
+
+  private System.Collections.Generic.HashSet<object> _referencedOwnedScratch;
+
+  private void CollectLiveMessageReferences(System.Collections.Generic.HashSet<object> live)
+  {
+@[  for member in message.structure.members]@
+@[    if isinstance(member.type, (NamedType, NamespacedType))]@
+    if (@(get_field_name(member.type, member.name, message_class)) != null)
+    {
+      live.Add(@(get_field_name(member.type, member.name, message_class)));
+    }
+@[    elif isinstance(member.type, AbstractNestedType) and isinstance(member.type.value_type, (NamedType, NamespacedType))]@
+    if (@(get_field_name(member.type, member.name, message_class)) != null)
+    {
+      for (int __i = 0; __i < @(get_field_name(member.type, member.name, message_class)).Length; ++__i)
+      {
+        if (@(get_field_name(member.type, member.name, message_class))[__i] != null)
+        {
+          live.Add(@(get_field_name(member.type, member.name, message_class))[__i]);
+        }
+      }
+    }
+@[    end if]@
+@[  end for]@
+  }
+
   // Disposes read-owned elements from a nested fixed-size array that are no longer referenced
-  // by currentElements (for example after setter replacement or slot overwrite).
+  // by any nested message field, array, or sequence on this message instance (O(n) via reference HashSet).
   private void DisposeReplacedOwnedElements(
     System.Collections.Generic.List<object> tracked, System.Array currentElements)
   {
@@ -371,30 +403,33 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
       return;
     }
 
-    for (int i = tracked.Count - 1; i >= 0; --i)
+    if (_referencedOwnedScratch == null)
     {
-      object element = tracked[i];
-      bool stillPresent = false;
-      if (currentElements != null)
+      _referencedOwnedScratch = new System.Collections.Generic.HashSet<object>(ReferenceEqualityComparer.Instance);
+    }
+    _referencedOwnedScratch.Clear();
+    CollectLiveMessageReferences(_referencedOwnedScratch);
+    try
+    {
+      for (int i = tracked.Count - 1; i >= 0; --i)
       {
-        for (int j = 0; j < currentElements.Length; ++j)
+        object element = tracked[i];
+        if (!_referencedOwnedScratch.Contains(element))
         {
-          if (object.ReferenceEquals(currentElements.GetValue(j), element))
+          int lastIndex = tracked.Count - 1;
+          tracked[i] = tracked[lastIndex];
+          tracked.RemoveAt(lastIndex);
+          IDisposable disposable = element as IDisposable;
+          if (disposable != null && ownedSequenceElements.Remove(element))
           {
-            stillPresent = true;
-            break;
+            disposable.Dispose();
           }
         }
       }
-      if (!stillPresent)
-      {
-        tracked.RemoveAt(i);
-        IDisposable disposable = element as IDisposable;
-        if (disposable != null && ownedSequenceElements.Remove(element))
-        {
-          disposable.Dispose();
-        }
-      }
+    }
+    finally
+    {
+      _referencedOwnedScratch.Clear();
     }
   }
 @[end if]@
@@ -720,6 +755,16 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           @(get_field_name(member.type, member.name, message_class)).Length != @(member.type.size))
       {
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
+      }
+      else if (@(get_field_name(member.type, member.name, message_class)).GetType() != typeof(@(get_dotnet_type(member.type.value_type))[]))
+      {
+        // Normalize covariant arrays of matching fixed length without discarding caller-supplied slots.
+        var __new_array = new @(get_dotnet_type(member.type.value_type))[@(member.type.size)];
+        for (int __c = 0; __c < @(member.type.size); ++__c)
+        {
+          __new_array[__c] = @(get_field_name(member.type, member.name, message_class))[__c];
+        }
+        @(get_field_name(member.type, member.name, message_class)) = __new_array;
       }
 @[      if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
       DisposeReplacedOwnedElements(
