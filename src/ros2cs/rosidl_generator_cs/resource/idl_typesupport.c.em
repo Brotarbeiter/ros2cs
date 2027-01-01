@@ -38,7 +38,22 @@ TEMPLATE(
 }@
 
 @[end for]@
-@# Actions are intentionally skipped until ros2cs has generated action support.
+@#######################################################################
+@# Handle action
+@#######################################################################
+@{
+from rosidl_parser.definition import Action
+}@
+@[if include_parts[1] == "action"]@
+@[for action in content.get_elements_of_type(Action)]@
+@{
+TEMPLATE(
+    'action_typesupport.c.em',
+    package_name=package_name, interface_path=interface_path,
+    action=action, include_parts=include_parts)
+}@
+@[end for]@
+@[end if]@
 
 @#######################################################################
 @# Handle service

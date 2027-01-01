@@ -172,76 +172,7 @@ namespace ROS2
     /// </remarks>
     internal void Resize(ulong subscriptionCount, ulong clientCount, ulong serviceCount)
     {
-      lock (mutex)
-      {
-        ThrowIfDisposed();
-        if (storageSynchronized &&
-            SubscriptionCount == subscriptionCount &&
-            ClientCount == clientCount &&
-            ServiceCount == serviceCount)
-        {
-          Utils.CheckReturnEnum(NativeRcl.rcl_wait_set_clear(ref Handle));
-          ResetStorageCursors();
-          return;
-        }
-
-        storageSynchronized = false;
-        rcl_subscription_t[] newSubscriptionStorage = null;
-        rcl_client_t[] newClientStorage = null;
-        rcl_service_t[] newServiceStorage = null;
-        GCHandle newSubscriptionStoragePin = default(GCHandle);
-        GCHandle newClientStoragePin = default(GCHandle);
-        GCHandle newServiceStoragePin = default(GCHandle);
-        try
-        {
-          newSubscriptionStorage = CreatePinnedStorage<rcl_subscription_t>(
-            subscriptionCount,
-            out newSubscriptionStoragePin);
-          newClientStorage = CreatePinnedStorage<rcl_client_t>(
-            clientCount,
-            out newClientStoragePin);
-          newServiceStorage = CreatePinnedStorage<rcl_service_t>(
-            serviceCount,
-            out newServiceStoragePin);
-        }
-        catch
-        {
-          ReleasePin(ref newSubscriptionStoragePin);
-          ReleasePin(ref newClientStoragePin);
-          ReleasePin(ref newServiceStoragePin);
-          throw;
-        }
-
-        try
-        {
-          Utils.CheckReturnEnum(NativeRcl.rcl_wait_set_clear(ref Handle));
-          Utils.CheckReturnEnum(NativeRcl.rcl_wait_set_resize(
-            ref Handle,
-            (UIntPtr)subscriptionCount,
-            (UIntPtr)0, // guard conditions are not registered by ros2cs
-            (UIntPtr)0, // timers are not exposed by ros2cs
-            (UIntPtr)clientCount,
-            (UIntPtr)serviceCount,
-            (UIntPtr)0)); // events are not registered by ros2cs
-        }
-        catch
-        {
-          ReleasePin(ref newSubscriptionStoragePin);
-          ReleasePin(ref newClientStoragePin);
-          ReleasePin(ref newServiceStoragePin);
-          throw;
-        }
-
-        ReleaseHandleStorage();
-        subscriptionStorage = newSubscriptionStorage;
-        clientStorage = newClientStorage;
-        serviceStorage = newServiceStorage;
-        subscriptionStoragePin = newSubscriptionStoragePin;
-        clientStoragePin = newClientStoragePin;
-        serviceStoragePin = newServiceStoragePin;
-        ResetStorageCursors();
-        storageSynchronized = true;
-      }
+      Resize(subscriptionCount, clientCount, serviceCount, 0, 0, 0, 0);
     }
 
     /// <summary>Wait for any registered entity to become ready or for the timeout to expire.</summary>

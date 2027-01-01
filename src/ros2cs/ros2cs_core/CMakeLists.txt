@@ -47,6 +47,8 @@ find_package(DotNETExtra REQUIRED)
 
 # Used by ros2cs_native
 find_package(rcl REQUIRED)
+find_package(rcl_action REQUIRED)
+find_package(action_msgs REQUIRED)
 find_package(rcutils REQUIRED)
 find_package(rmw REQUIRED)
 find_package(rosidl_generator_c REQUIRED)
@@ -124,12 +126,16 @@ endfunction()
 add_library(
   ros2cs_native SHARED
   native/abi_layout_checks.c
+  native/rcl_action_cancel_status.c
+  native/rcl_action_native_interface.c
   native/rcl_native_interface.c
   native/rmw_native_interface.c
 )
 
 ros2cs_target_dependencies(ros2cs_native
   "rcl"
+  "rcl_action"
+  "action_msgs"
   "rcutils"
   "rmw"
   "rosidl_generator_c"
@@ -144,6 +150,7 @@ endif()
 
 set(CS_INTERFACES
   interfaces/INode.cs
+  interfaces/IAction.cs
   interfaces/IClient.cs
   interfaces/IService.cs
   interfaces/IPublisher.cs
@@ -153,10 +160,12 @@ set(CS_INTERFACES
 set(CS_NATIVE
   native/RCLRet.cs
   native/NativeRcl.cs
+  native/NativeRcl.Actions.cs
   native/NativeRcl.Entities.cs
   native/NativeRclInterface.cs
   native/NativeRmwInterface.cs
   native/NativeTypes.cs
+  native/NativeTypes.Actions.cs
 )
 
 set(CS_UTILS
@@ -168,12 +177,17 @@ set(CS_SOURCES
   ${CS_NATIVE}
   ${CS_UTILS}
   Clock.cs
+  action/ActionClient.cs
+  action/ActionClient.Dispatch.cs
+  action/ActionServer.cs
+  action/ActionServer.Dispatch.cs
   Client.cs
   client/Client.Requests.cs
   client/Client.PendingTasksView.cs
   Service.cs
   NativeReleaseResult.cs
   Node.cs
+  node/Node.Actions.cs
   node/Node.Entities.cs
   node/Node.Graph.cs
   NodeOptions.cs
@@ -183,10 +197,12 @@ set(CS_SOURCES
   runtime/Ros2cs.Lifecycle.cs
   runtime/Ros2cs.Nodes.cs
   runtime/Ros2cs.Spin.cs
+  runtime/Ros2cs.SpinActions.cs
   runtime/Ros2cs.SpinHelpers.cs
   Subscription.cs
   TopicNamesAndTypes.cs
   WaitSet.cs
+  waitset/WaitSet.Actions.cs
   waitset/WaitSet.Registration.cs
   waitset/WaitSet.Storage.cs
   properties/AssemblyInfo.cs
@@ -323,6 +339,31 @@ if(STANDALONE_BUILD)
     find_package(${_library_name} QUIET)
 
     if(${${_library_name}_FOUND})
+      # action_msgs in standalone/ links all unique_identifier_msgs runtime, typesupport, and py libs on Linux.
+      if(UNIX AND "${_library_name}" STREQUAL "unique_identifier_msgs")
+        foreach(_target_suffix
+          rosidl_typesupport_fastrtps_c
+          rosidl_typesupport_fastrtps_cpp
+          rosidl_typesupport_introspection_c
+          rosidl_typesupport_introspection_cpp
+          rosidl_generator_py)
+          set(_uid_target "unique_identifier_msgs::unique_identifier_msgs__${_target_suffix}")
+          if(TARGET "${_uid_target}")
+            fetch_target_lib(${_uid_target})
+            list(APPEND REQ_STANDALONE_LIBS ${unique_identifier_msgs_unique_identifier_msgs__${_target_suffix}_LIB_PATH})
+          else()
+            unset(_uid_fallback_lib CACHE)
+            find_library(_uid_fallback_lib
+              NAMES "unique_identifier_msgs__${_target_suffix}"
+              PATHS "${unique_identifier_msgs_DIR}/../../../lib"
+              NO_DEFAULT_PATH)
+            if(_uid_fallback_lib)
+              list(APPEND REQ_STANDALONE_LIBS "${_uid_fallback_lib}")
+            endif()
+          endif()
+        endforeach()
+      endif()
+
       # Get rmw_dds_common typesupports for dds implementations
       if("${_library_name}" STREQUAL "rmw_dds_common")
         ament_index_get_resources(middleware_implementations "rmw_typesupport")
@@ -606,6 +647,8 @@ if(STANDALONE_BUILD)
   endif()
   
   if(UNIX)
+    # rcl_action pulls action_msgs into standalone/; include its transitive unique_identifier_msgs runtime too.
+    list(APPEND ros2_standalone_libs unique_identifier_msgs)
     # Fast DDS 3 renamed the CMake package; FastRTPS stays for distros that still ship Fast DDS 2.
     find_package(fastdds QUIET)
     if(fastdds_FOUND)

@@ -101,6 +101,7 @@ namespace ROS2
         publishers = new HashSet<IPublisherBase>();
         clients = new HashSet<IClientBase>();
         services = new HashSet<IServiceBase>();
+        InitActionCollections();
 
         nodeHandle = NativeRcl.rcl_get_zero_initialized_node();
         defaultNodeOptions = NativeRclInterface.rclcs_node_create_default_options();
@@ -230,6 +231,8 @@ namespace ROS2
 
           failed |= DisposeChildren(services, disposing, ref exceptions);
           services.Clear();
+
+          failed |= DisposeActionChildren(disposing, ref exceptions);
 
           try
           {

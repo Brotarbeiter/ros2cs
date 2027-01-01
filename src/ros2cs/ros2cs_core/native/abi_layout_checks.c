@@ -24,6 +24,9 @@
 #include <stdint.h>
 #include <rcl/rcl.h>
 #include <rcl/time.h>
+#include <rcl_action/types.h>
+#include <rcl_action/action_client.h>
+#include <rcl_action/action_server.h>
 #include <rmw/types.h>
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
@@ -104,4 +107,17 @@ CHECK_OFFSET(rcl_clock_t, num_jump_callbacks, 16);
 CHECK_OFFSET(rcl_clock_t, get_now, 24);
 CHECK_OFFSET(rcl_clock_t, data, 32);
 CHECK_OFFSET(rcl_clock_t, allocator, 40);
+
+CHECK_SIZE(rcl_action_client_t, 8);
+CHECK_OFFSET(rcl_action_client_t, impl, 0);
+
+CHECK_SIZE(rcl_action_server_t, 8);
+CHECK_OFFSET(rcl_action_server_t, impl, 0);
+
+CHECK_SIZE(rcl_action_goal_info_t, 24);
+CHECK_OFFSET(rcl_action_goal_info_t, goal_id, 0);
+CHECK_OFFSET(rcl_action_goal_info_t, stamp, 16);
+
+CHECK_SIZE(rcl_action_goal_state_t, 1);
+CHECK_SIZE(rcl_action_goal_event_t, 4);
 #endif

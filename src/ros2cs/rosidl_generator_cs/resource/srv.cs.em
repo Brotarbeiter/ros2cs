@@ -402,7 +402,7 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
     // This must be the ros2cs native overlay; the plain FastRTPS typesupport library does not export _native_* symbols.
     // LoadLibrary appends the platform native-library suffix convention, including the "_native" infix used by CMake OUTPUT_NAME.
     // Service native libraries include the "_srv_" infix to match rosidl_generator_cs CMake runtime names.
-    string nativeLibraryName = "@(package_name)_srv_@(service_class_lower)__rosidl_typesupport_c";
+    string nativeLibraryName = "@(locals().get('native_lib_name') or (package_name + '_srv_' + service_class_lower + '__rosidl_typesupport_c'))";
     native_library = NativeLibraryHandle.LoadLibrary(dllLoadUtils, nativeLibraryName);
     IntPtr nativelibrary = native_library.Handle;
     IntPtr native_get_typesupport_ptr = GetRequiredProcAddress(
