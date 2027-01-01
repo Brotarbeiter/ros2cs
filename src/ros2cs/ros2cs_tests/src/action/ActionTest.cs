@@ -103,9 +103,13 @@ namespace ROS2Test
                 Assert.That(fb.IsDisposed, Is.False);
                 Thread.Sleep(5);
               }
-              sentResult = new Fibonacci_Result { Sequence = seq.ToArray() };
-              handle.Succeed(sentResult);
-              Assert.That(sentResult.IsDisposed, Is.False);
+              using (var localResult = new Fibonacci_Result { Sequence = seq.ToArray() })
+              {
+                handle.Succeed(localResult);
+                Assert.That(localResult.IsDisposed, Is.False);
+                sentResult = localResult;
+              }
+              Assert.That(sentResult.IsDisposed, Is.True);
             });
           var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
           var nodes = new List<INode> { serverNode, clientNode };
@@ -135,7 +139,8 @@ namespace ROS2Test
           Assert.That(result.Result.IsDisposed, Is.False);
           Assert.That(result.Result.Sequence, Is.EqualTo(new[] { 0, 1, 1, 2, 3, 5 }));
           Assert.That(receivedGoal.IsDisposed, Is.False);
-          Assert.That(sentResult.IsDisposed, Is.False);
+          // Caller already disposed localResult via using; both GetResult replies below prove the snapshot is independent.
+          Assert.That(sentResult.IsDisposed, Is.True);
           foreach (var fb in publishedFeedbacks)
           {
             Assert.That(fb.IsDisposed, Is.False);

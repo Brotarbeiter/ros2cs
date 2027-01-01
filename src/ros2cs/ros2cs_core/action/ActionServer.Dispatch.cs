@@ -49,45 +49,58 @@ namespace ROS2
       ActionGoalStatus targetStatus,
       TResult result)
     {
-      TResult payload = result != null ? result : new TResult();
-      List<rcl_rmw_request_id_t> waiters = null;
-      lock (mutex)
+      Message responseEnvelope = actionDef.CreateGetResultResponse();
+      bool stored = false;
+      try
       {
-        if (disposed || handle.NativeHandle == IntPtr.Zero)
+        // Snapshot the result immediately so callers may dispose their TResult right after FinishGoal returns.
+        actionDef.WriteGetResultResponse(responseEnvelope, (sbyte)targetStatus, result);
+        var responseInternals = (MessageInternals)responseEnvelope;
+        lock (mutex)
         {
-          return;
-        }
-        if (handle.CachedStatus == ActionGoalStatus.Succeeded
-            || handle.CachedStatus == ActionGoalStatus.Aborted
-            || handle.CachedStatus == ActionGoalStatus.Canceled)
-        {
-          return;
-        }
-        int ret = NativeRclActions.rcl_action_update_goal_state(handle.NativeHandle, (int)goalEvent);
-        if (ret != RclActionRet.Ok)
-        {
-          Utils.CheckReturnEnum(ret);
-        }
-        handle.CachedStatus = targetStatus;
-        handle.TerminalResult = payload;
-        // Record terminal time in rcl_action so resultTimeout and rcl_action_expire_goals arm properly.
-        int notifyRet = NativeRclActions.rcl_action_notify_goal_done(ref serverHandle);
-        if (notifyRet != RclActionRet.Ok)
-        {
-          Ros2csLogger.GetInstance().LogError("ActionServer notify_goal_done failed: " + notifyRet);
-        }
-        _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
-        if (handle.ResultWaiters.Count > 0)
-        {
-          waiters = new List<rcl_rmw_request_id_t>(handle.ResultWaiters);
-          handle.ResultWaiters.Clear();
+          if (disposed || handle.NativeHandle == IntPtr.Zero)
+          {
+            return;
+          }
+          if (handle.CachedStatus == ActionGoalStatus.Succeeded
+              || handle.CachedStatus == ActionGoalStatus.Aborted
+              || handle.CachedStatus == ActionGoalStatus.Canceled)
+          {
+            return;
+          }
+          int ret = NativeRclActions.rcl_action_update_goal_state(handle.NativeHandle, (int)goalEvent);
+          if (ret != RclActionRet.Ok)
+          {
+            Utils.CheckReturnEnum(ret);
+          }
+          handle.CachedStatus = targetStatus;
+          handle.DisposeTerminalResult();
+          handle.TerminalResultResponse = responseEnvelope;
+          stored = true;
+          // Record terminal time in rcl_action so resultTimeout and rcl_action_expire_goals arm properly.
+          int notifyRet = NativeRclActions.rcl_action_notify_goal_done(ref serverHandle);
+          if (notifyRet != RclActionRet.Ok)
+          {
+            Ros2csLogger.GetInstance().LogError("ActionServer notify_goal_done failed: " + notifyRet);
+          }
+          _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+          if (handle.ResultWaiters.Count > 0)
+          {
+            foreach (var item in handle.ResultWaiters)
+            {
+              var header = item;
+              _ = NativeRclActions.rcl_action_send_result_response(
+                ref serverHandle, ref header, responseInternals.Handle);
+            }
+            handle.ResultWaiters.Clear();
+          }
         }
       }
-      if (waiters != null)
+      finally
       {
-        foreach (var header in waiters)
+        if (!stored)
         {
-          SendResultResponse(header, targetStatus, payload);
+          responseEnvelope.Dispose();
         }
       }
     }
@@ -150,6 +163,7 @@ namespace ROS2
             if (goals.TryGetValue(id, out var handle))
             {
               handle.NativeHandle = IntPtr.Zero;
+              handle.DisposeTerminalResult();
               handle.ResultWaiters.Clear();
               goals.Remove(id);
             }
@@ -384,9 +398,7 @@ namespace ROS2
       for (int i = 0; i < MaxEventsPerDirectDrain; i++)
       {
         var header = default(rcl_rmw_request_id_t);
-        bool sendNow = false;
-        ActionGoalStatus status = ActionGoalStatus.Unknown;
-        TResult payload = default(TResult);
+        bool sendUnknown = false;
         using (Message req = actionDef.CreateGetResultRequest())
         {
           var internals = (MessageInternals)req;
@@ -401,17 +413,13 @@ namespace ROS2
             ActionUuid id = ActionUuid.FromBytes(rawId);
             if (!goals.TryGetValue(id, out var handle))
             {
-              sendNow = true;
-              status = ActionGoalStatus.Unknown;
-              payload = new TResult();
+              sendUnknown = true;
             }
-            else if (handle.CachedStatus == ActionGoalStatus.Succeeded
-                     || handle.CachedStatus == ActionGoalStatus.Aborted
-                     || handle.CachedStatus == ActionGoalStatus.Canceled)
+            else if (handle.TerminalResultResponse != null)
             {
-              sendNow = true;
-              status = handle.CachedStatus;
-              payload = handle.TerminalResult != null ? handle.TerminalResult : new TResult();
+              var responseInternals = (MessageInternals)handle.TerminalResultResponse;
+              _ = NativeRclActions.rcl_action_send_result_response(
+                ref serverHandle, ref header, responseInternals.Handle);
             }
             else
             {
@@ -419,9 +427,9 @@ namespace ROS2
             }
           }
         }
-        if (sendNow)
+        if (sendUnknown)
         {
-          SendResultResponse(header, status, payload);
+          SendResultResponse(header, ActionGoalStatus.Unknown, default(TResult));
         }
       }
     }

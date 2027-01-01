@@ -28,7 +28,8 @@ namespace ROS2
     private readonly ActionServer<TAction, TGoal, TResult, TFeedback> server;
     internal IntPtr NativeHandle;
     internal ActionGoalStatus CachedStatus;
-    internal TResult TerminalResult;
+    // Owns the serialized GetResult_Response snapshot so callers may dispose their TResult immediately.
+    internal Message TerminalResultResponse;
     internal readonly List<rcl_rmw_request_id_t> ResultWaiters = new List<rcl_rmw_request_id_t>();
     private volatile bool cancelRequested;
 
@@ -71,6 +72,15 @@ namespace ROS2
     internal void MarkCancelRequested()
     {
       cancelRequested = true;
+    }
+
+    internal void DisposeTerminalResult()
+    {
+      if (TerminalResultResponse != null)
+      {
+        TerminalResultResponse.Dispose();
+        TerminalResultResponse = null;
+      }
     }
 
     public void PublishFeedback(TFeedback feedback)
@@ -212,6 +222,7 @@ namespace ROS2
         foreach (var goal in goals.Values)
         {
           goal.NativeHandle = IntPtr.Zero;
+          goal.DisposeTerminalResult();
           goal.ResultWaiters.Clear();
         }
         goals.Clear();
