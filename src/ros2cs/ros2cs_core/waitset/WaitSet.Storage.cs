@@ -194,6 +194,7 @@ namespace ROS2
       subscriptionStorageIndex = 0;
       clientStorageIndex = 0;
       serviceStorageIndex = 0;
+      ResetActionStorage();
     }
 
     private void ReleaseHandleStorage()
@@ -205,6 +206,7 @@ namespace ROS2
       clientStorage = null;
       serviceStorage = null;
       storageSynchronized = false;
+      ReleaseActionStorage();
       ResetStorageCursors();
     }
 

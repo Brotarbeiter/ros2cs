@@ -111,6 +111,10 @@ set(_generated_msg_c_ts_files "")
 set(_generated_srv_cs_files "")
 set(_generated_srv_c_files "")
 set(_generated_srv_c_ts_files "")
+set(_generated_action_cs_files "")
+set(_generated_action_c_files "")
+set(_generated_action_c_ts_files "")
+set(_type_support_by_generated_action_c_files "")
 
 if(NOT WIN32)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -155,13 +159,24 @@ foreach(_idl_file ${rosidl_generate_interfaces_ABS_IDL_FILES})
         list(APPEND _type_support_by_generated_srv_c_files "${_typesupport_impl}")
     endforeach()
   elseif(_parent_folder STREQUAL "action")
-    message(STATUS "rosidl_generator_cs: action type '${_msg_name}' skipped (not yet supported)")
+    list(APPEND _generated_action_cs_files
+      "${_output_path}/${_parent_folder}/${_module_name}.cs"
+    )
+    list(APPEND _generated_action_c_files
+      "${_output_path}/${_parent_folder}/${_module_name}_s.c"
+    )
+    foreach(_typesupport_impl ${_typesupport_impls})
+        list_append_unique(_generated_action_c_ts_files
+          "${_output_path}/${_parent_folder}/${_module_name}.ep.${_typesupport_impl}.c"
+        )
+        list(APPEND _type_support_by_generated_action_c_files "${_typesupport_impl}")
+    endforeach()
   else()
     message(FATAL_ERROR "Interface file with unknown parent folder: ${_idl_file}")
   endif()
 endforeach()
 
-if( (_generated_msg_c_files STREQUAL "") AND (_generated_srv_c_files STREQUAL "") )
+if( (_generated_msg_c_files STREQUAL "") AND (_generated_srv_c_files STREQUAL "") AND (_generated_action_c_files STREQUAL "") )
   return()
 endif()
 
@@ -188,6 +203,9 @@ set(target_dependencies
   "${rosidl_generator_cs_TEMPLATE_DIR}/srv.c.em"
   "${rosidl_generator_cs_TEMPLATE_DIR}/srv_typesupport.c.em"
   "${rosidl_generator_cs_TEMPLATE_DIR}/srv.cs.em"
+  "${rosidl_generator_cs_TEMPLATE_DIR}/action.c.em"
+  "${rosidl_generator_cs_TEMPLATE_DIR}/action_typesupport.c.em"
+  "${rosidl_generator_cs_TEMPLATE_DIR}/action.cs.em"
   ${rosidl_generate_interfaces_ABS_IDL_FILES}
   ${_dependency_files}
 )
@@ -240,6 +258,9 @@ set(_generated_cs_outputs
   ${_generated_srv_cs_files}
   ${_generated_srv_c_files}
   ${_generated_srv_c_ts_files}
+  ${_generated_action_cs_files}
+  ${_generated_action_c_files}
+  ${_generated_action_c_ts_files}
 )
 set(_generated_cs_outputs_file "${CMAKE_CURRENT_BINARY_DIR}/rosidl_generator_cs__outputs.txt")
 _rosidl_generator_cs_write_outputs_manifest("${_generated_cs_outputs_file}" ${_generated_cs_outputs})
@@ -255,7 +276,7 @@ else()
 endif()
 
 add_custom_command(
-  OUTPUT ${_generated_msg_cs_files} ${_generated_msg_c_files} ${_generated_msg_c_ts_files} ${_generated_srv_cs_files} ${_generated_srv_c_files} ${_generated_srv_c_ts_files}
+  OUTPUT ${_generated_msg_cs_files} ${_generated_msg_c_files} ${_generated_msg_c_ts_files} ${_generated_srv_cs_files} ${_generated_srv_c_files} ${_generated_srv_c_ts_files} ${_generated_action_cs_files} ${_generated_action_c_files} ${_generated_action_c_ts_files}
   COMMAND ${PYTHON_CMD}
   ARGS "${rosidl_generator_cs_CLEAN_GENERATE}"
   --outputs-file "${_generated_cs_outputs_file}"
@@ -284,12 +305,15 @@ else()
     ${_generated_srv_cs_files}
     ${_generated_srv_c_ts_files}
     ${_generated_srv_c_files}
+    ${_generated_action_cs_files}
+    ${_generated_action_c_ts_files}
+    ${_generated_action_c_files}
   )
 endif()
 
 set_property(
   SOURCE
-  ${_generated_msg_cs_files} ${_generated_msg_c_files} ${_generated_msg_c_ts_files} ${_generated_srv_cs_files} ${_generated_srv_c_files} ${_generated_srv_c_ts_files}
+  ${_generated_msg_cs_files} ${_generated_msg_c_files} ${_generated_msg_c_ts_files} ${_generated_srv_cs_files} ${_generated_srv_c_files} ${_generated_srv_c_ts_files} ${_generated_action_cs_files} ${_generated_action_c_files} ${_generated_action_c_ts_files}
   PROPERTY GENERATED 1)
 
 set(_extension_compile_flags "")
@@ -579,6 +603,8 @@ if(_generated_srv_c_ts_count GREATER 0)
   endforeach()
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/rosidl_generator_cs_action_targets.cmake")
+
 set(_assembly_deps_dll "")
 list(APPEND _assembly_deps_dll ${ros2cs_common_ASSEMBLIES_DLL})
 
@@ -591,7 +617,7 @@ endforeach()
 
 add_dotnet_library(${PROJECT_NAME}_assembly
   SOURCES
-  ${_generated_msg_cs_files} ${_generated_srv_cs_files}
+  ${_generated_msg_cs_files} ${_generated_srv_cs_files} ${_generated_action_cs_files}
   INCLUDE_DLLS
   ${_assembly_deps_dll}
 )
@@ -601,7 +627,7 @@ add_dependencies(${PROJECT_NAME}_assembly
 )
 
 if(NOT rosidl_generate_interfaces_SKIP_INSTALL)
-  if(_generated_msg_cs_files OR _generated_srv_cs_files)
+  if(_generated_msg_cs_files OR _generated_srv_cs_files OR _generated_action_cs_files)
     install_dotnet(${PROJECT_NAME}_assembly DESTINATION "lib/dotnet")
     ament_export_assemblies_dll("lib/dotnet/${PROJECT_NAME}_assembly.dll")
   endif()

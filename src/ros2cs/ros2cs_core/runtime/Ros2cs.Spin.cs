@@ -109,9 +109,15 @@ namespace ROS2
         : null;
       IClientBase[] allClients = useThreadStaticSnapshot ? spinClientSnapshot : null;
       IServiceBase[] allServices = useThreadStaticSnapshot ? spinServiceSnapshot : null;
+      IActionClientSpinTarget[] allActionClients = null;
+      IActionServerSpinTarget[] allActionServers = null;
+      ActionClientReadyState[] actionClientReady = null;
+      ActionServerReadyState[] actionServerReady = null;
       int subscriptionCount = 0;
       int clientCount = 0;
       int serviceCount = 0;
+      int actionClientCount = 0;
+      int actionServerCount = 0;
       string directSpinFallbackLogReason = null;
 
       try
@@ -134,6 +140,12 @@ namespace ROS2
               ref clientCount,
               ref allServices,
               ref serviceCount);
+            AppendNodeActionEntities(
+              singleNode,
+              ref allActionClients,
+              ref actionClientCount,
+              ref allActionServers,
+              ref actionServerCount);
           }
           else
           {
@@ -147,6 +159,12 @@ namespace ROS2
                 ref clientCount,
                 ref allServices,
                 ref serviceCount);
+              AppendNodeActionEntities(
+                nodeInterface,
+                ref allActionClients,
+                ref actionClientCount,
+                ref allActionServers,
+                ref actionServerCount);
             }
           }
         }
@@ -157,7 +175,8 @@ namespace ROS2
           snapshotReadyHook();
         }
 
-        if (subscriptionCount == 0 && clientCount == 0 && serviceCount == 0)
+        if (subscriptionCount == 0 && clientCount == 0 && serviceCount == 0
+            && actionClientCount == 0 && actionServerCount == 0)
         {
           return false;
         }
@@ -194,10 +213,23 @@ namespace ROS2
               return false;
             }
 
+            ulong totalSub = (ulong)subscriptionCount;
+            ulong totalGuard = 0;
+            ulong totalTimer = 0;
+            ulong totalCli = (ulong)clientCount;
+            ulong totalSrv = (ulong)serviceCount;
+            SumActionWaitSetCounts(
+              ref allActionClients, ref actionClientCount,
+              ref allActionServers, ref actionServerCount,
+              ref totalSub, ref totalGuard, ref totalTimer, ref totalCli, ref totalSrv);
             WaitSet.Resize(
-              (ulong)subscriptionCount,
-              (ulong)clientCount,
-              (ulong)serviceCount
+              totalSub,
+              totalCli,
+              totalSrv,
+              totalGuard,
+              totalTimer,
+              (ulong)actionClientCount,
+              (ulong)actionServerCount
             );
             int registeredSubscriptionCount = 0;
             for (int i = 0; i < subscriptionCount; i++)
@@ -256,6 +288,10 @@ namespace ROS2
               Array.Clear(allServices, registeredServiceCount, serviceCount - registeredServiceCount);
             }
             serviceCount = registeredServiceCount;
+            RegisterActionEntities(
+              WaitSet,
+              allActionClients, ref actionClientCount,
+              allActionServers, ref actionServerCount);
             try
             {
               waitSetWaitActive = true;
@@ -277,6 +313,18 @@ namespace ROS2
                 allClients, clientCount, WaitSetEntityKind.Client);
               serviceCount = WaitSet.CompactReady(
                 allServices, serviceCount, WaitSetEntityKind.Service);
+              if (actionClientCount > 0)
+              {
+                actionClientReady = new ActionClientReadyState[actionClientCount];
+              }
+              if (actionServerCount > 0)
+              {
+                actionServerReady = new ActionServerReadyState[actionServerCount];
+              }
+              CaptureReadyActionEvents(
+                WaitSet,
+                allActionClients, actionClientCount, actionClientReady,
+                allActionServers, actionServerCount, actionServerReady);
             }
           }
         }
@@ -310,6 +358,10 @@ namespace ROS2
             {
               TryTakeMessage(allServices[i]);
             }
+            DispatchReadyActionEvents(
+              allActionClients, actionClientCount, actionClientReady,
+              allActionServers, actionServerCount, actionServerReady,
+              useDirectSpinFallback);
           }
           finally
           {

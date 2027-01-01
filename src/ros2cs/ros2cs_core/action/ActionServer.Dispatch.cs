@@ -1,0 +1,394 @@
+// Copyright (c) 2026 Jianbin Liu.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using ROS2.Internal;
+
+namespace ROS2
+{
+  public partial class ActionServer<TAction, TGoal, TResult, TFeedback>
+  {
+    internal void PublishFeedback(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle, TFeedback feedback)
+    {
+      using (Message msg = actionDef.CreateFeedbackMessage())
+      {
+        actionDef.WriteFeedbackMessage(msg, handle.GoalId.ToBytes(), feedback);
+        var internals = (MessageInternals)msg;
+        internals.WriteNativeMessage();
+        lock (mutex)
+        {
+          if (disposed || handle.NativeHandle == IntPtr.Zero)
+          {
+            return;
+          }
+          int ret = NativeRclActions.rcl_action_publish_feedback(ref serverHandle, internals.Handle);
+          if (ret != RclActionRet.Ok)
+          {
+            Utils.CheckReturnEnum(ret);
+          }
+        }
+      }
+    }
+
+    internal void FinishGoal(
+      ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle,
+      RclActionGoalEvent goalEvent,
+      ActionGoalStatus targetStatus,
+      TResult result)
+    {
+      TResult payload = result != null ? result : new TResult();
+      List<rcl_rmw_request_id_t> waiters = null;
+      lock (mutex)
+      {
+        if (disposed || handle.NativeHandle == IntPtr.Zero)
+        {
+          return;
+        }
+        if (handle.CachedStatus == ActionGoalStatus.Succeeded
+            || handle.CachedStatus == ActionGoalStatus.Aborted
+            || handle.CachedStatus == ActionGoalStatus.Canceled)
+        {
+          return;
+        }
+        int ret = NativeRclActions.rcl_action_update_goal_state(handle.NativeHandle, (int)goalEvent);
+        if (ret != RclActionRet.Ok)
+        {
+          Utils.CheckReturnEnum(ret);
+        }
+        handle.CachedStatus = targetStatus;
+        handle.TerminalResult = payload;
+        _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+        if (handle.ResultWaiters.Count > 0)
+        {
+          waiters = new List<rcl_rmw_request_id_t>(handle.ResultWaiters);
+          handle.ResultWaiters.Clear();
+        }
+      }
+      if (waiters != null)
+      {
+        foreach (var header in waiters)
+        {
+          SendResultResponse(header, targetStatus, payload);
+        }
+      }
+    }
+
+    bool IActionServerSpinTarget.TryGetWaitSetCounts(out ActionWaitSetCounts counts)
+    {
+      lock (mutex)
+      {
+        if (disposed)
+        {
+          counts = default(ActionWaitSetCounts);
+          return false;
+        }
+        int ret = NativeRclActions.rcl_action_server_wait_set_get_num_entities(
+          ref serverHandle, out UIntPtr sub, out UIntPtr guard, out UIntPtr timer, out UIntPtr cli, out UIntPtr srv);
+        Utils.CheckReturnEnum(ret);
+        counts = new ActionWaitSetCounts
+        {
+          Subscriptions = sub.ToUInt64(),
+          GuardConditions = guard.ToUInt64(),
+          Timers = timer.ToUInt64(),
+          Clients = cli.ToUInt64(),
+          Services = srv.ToUInt64()
+        };
+        return true;
+      }
+    }
+
+    void IActionServerSpinTarget.ProcessReadyEvents(ActionServerReadyState ready)
+    {
+      if (ready.GoalExpired) { ExpireGoals(); }
+      if (ready.GoalRequestReady) { TakeGoalRequests(); }
+      if (ready.CancelRequestReady) { TakeCancelRequests(); }
+      if (ready.ResultRequestReady) { TakeResultRequests(); }
+    }
+
+    void IActionServerSpinTarget.TakePendingEvents()
+    {
+      ExpireGoals();
+      TakeGoalRequests();
+      TakeCancelRequests();
+      TakeResultRequests();
+    }
+
+    private void ExpireGoals()
+    {
+      byte[] expiredIds = new byte[MaxGoalsPerBatch * 16];
+      lock (mutex)
+      {
+        if (disposed) { return; }
+        int ret = NativeRclActions.rclcs_action_expire_goals(
+          ref serverHandle, expiredIds, (UIntPtr)MaxGoalsPerBatch, out UIntPtr countU);
+        if (ret != RclActionRet.Ok) { return; }
+        int count = Math.Min((int)countU.ToUInt64(), MaxGoalsPerBatch);
+        for (int i = 0; i < count; i++)
+        {
+          ActionUuid id = ActionUuid.FromBytesAt(expiredIds, i * 16);
+          if (goals.TryGetValue(id, out var handle))
+          {
+            handle.NativeHandle = IntPtr.Zero;
+            handle.ResultWaiters.Clear();
+            goals.Remove(id);
+          }
+        }
+      }
+    }
+
+    private void TakeGoalRequests()
+    {
+      for (int i = 0; i < MaxEventsPerDirectDrain; i++)
+      {
+        ActionUuid goalId;
+        TGoal goal;
+        var header = default(rcl_rmw_request_id_t);
+        using (Message req = actionDef.CreateSendGoalRequest())
+        {
+          var internals = (MessageInternals)req;
+          lock (mutex)
+          {
+            if (disposed) { return; }
+            int ret = NativeRclActions.rcl_action_take_goal_request(ref serverHandle, ref header, internals.Handle);
+            if (ret == RclActionRet.ServerTakeFailed) { return; }
+            if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+            internals.ReadNativeMessage();
+            actionDef.ReadSendGoalRequest(req, out byte[] rawId, out goal);
+            goalId = ActionUuid.FromBytes(rawId);
+          }
+        }
+
+        ActionGoalResponse decision = ActionGoalResponse.AcceptAndExecute;
+        if (goalCallback != null)
+        {
+          try { decision = goalCallback(goalId, goal); }
+          catch (Exception e)
+          {
+            Ros2csLogger.GetInstance().LogError("ActionServer goal callback error: " + e);
+            decision = ActionGoalResponse.Reject;
+          }
+        }
+
+        bool accepted = decision != ActionGoalResponse.Reject;
+        ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle = null;
+        var now = DateTimeOffset.UtcNow;
+        int sec = (int)now.ToUnixTimeSeconds();
+        uint nanosec = (uint)((now.Ticks % TimeSpan.TicksPerSecond) * 100);
+
+        lock (mutex)
+        {
+          if (disposed) { return; }
+          if (accepted)
+          {
+            IntPtr nativeGoal = NativeRclActions.rclcs_action_accept_new_goal(
+              ref serverHandle, goalId.ToBytes(), sec, nanosec);
+            if (nativeGoal == IntPtr.Zero)
+            {
+              accepted = false;
+            }
+            else
+            {
+              handle = new ServerGoalHandle<TAction, TGoal, TResult, TFeedback>(this, goalId, goal, nativeGoal);
+              if (decision == ActionGoalResponse.AcceptAndExecute)
+              {
+                int stateRet = NativeRclActions.rcl_action_update_goal_state(nativeGoal, (int)RclActionGoalEvent.Execute);
+                if (stateRet == RclActionRet.Ok)
+                {
+                  handle.CachedStatus = ActionGoalStatus.Executing;
+                }
+              }
+              goals[goalId] = handle;
+            }
+          }
+
+          using (Message resp = actionDef.CreateSendGoalResponse())
+          {
+            actionDef.WriteSendGoalResponse(resp, accepted, sec, nanosec);
+            var internals = (MessageInternals)resp;
+            internals.WriteNativeMessage();
+            _ = NativeRclActions.rcl_action_send_goal_response(ref serverHandle, ref header, internals.Handle);
+          }
+          if (accepted)
+          {
+            _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+          }
+        }
+
+        if (accepted && decision == ActionGoalResponse.AcceptAndExecute && executeCallback != null)
+        {
+          var captured = handle;
+          Task.Run(() => RunExecuteCallback(captured));
+        }
+      }
+    }
+
+    private void RunExecuteCallback(ServerGoalHandle<TAction, TGoal, TResult, TFeedback> handle)
+    {
+      try
+      {
+        executeCallback(handle);
+      }
+      catch (Exception e)
+      {
+        Ros2csLogger.GetInstance().LogError("ActionServer execute callback error: " + e);
+        if (handle.IsActive)
+        {
+          try { handle.Abort(new TResult()); }
+          catch (Exception abortError) { Ros2csLogger.GetInstance().LogError("ActionServer auto-abort error: " + abortError); }
+        }
+      }
+    }
+
+    private void TakeCancelRequests()
+    {
+      byte[] reqId = new byte[16];
+      byte[] candidateIds = new byte[MaxGoalsPerBatch * 16];
+      for (int n = 0; n < MaxEventsPerDirectDrain; n++)
+      {
+        var header = default(rcl_rmw_request_id_t);
+        sbyte returnCode;
+        var candidates = new List<ServerGoalHandle<TAction, TGoal, TResult, TFeedback>>();
+        lock (mutex)
+        {
+          if (disposed) { return; }
+          int takeRet = NativeRclActions.rclcs_action_take_cancel_request(
+            ref serverHandle, ref header, reqId, out int sec, out uint nanosec);
+          if (takeRet == RclActionRet.ServerTakeFailed) { return; }
+          if (takeRet != RclActionRet.Ok) { Utils.CheckReturnEnum(takeRet); }
+          int procRet = NativeRclActions.rclcs_action_process_cancel_request(
+            ref serverHandle, reqId, sec, nanosec, out returnCode, candidateIds, (UIntPtr)MaxGoalsPerBatch, out UIntPtr total);
+          if (procRet != RclActionRet.Ok) { Utils.CheckReturnEnum(procRet); }
+          int count = Math.Min((int)total.ToUInt64(), MaxGoalsPerBatch);
+          for (int i = 0; i < count; i++)
+          {
+            ActionUuid id = ActionUuid.FromBytesAt(candidateIds, i * 16);
+            if (goals.TryGetValue(id, out var handle))
+            {
+              candidates.Add(handle);
+            }
+          }
+        }
+
+        var accepted = new List<ActionUuid>();
+        foreach (var handle in candidates)
+        {
+          ActionCancelResponse decision = ActionCancelResponse.Reject;
+          if (cancelCallback != null)
+          {
+            try { decision = cancelCallback(handle); }
+            catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionServer cancel callback error: " + e); }
+          }
+          if (decision == ActionCancelResponse.Accept)
+          {
+            accepted.Add(handle.GoalId);
+          }
+        }
+
+        byte[] acceptedBuf = new byte[accepted.Count * 16];
+        lock (mutex)
+        {
+          if (disposed) { return; }
+          for (int i = 0; i < accepted.Count; i++)
+          {
+            Buffer.BlockCopy(accepted[i].ToBytes(), 0, acceptedBuf, i * 16, 16);
+            if (goals.TryGetValue(accepted[i], out var handle) && handle.NativeHandle != IntPtr.Zero)
+            {
+              int stateRet = NativeRclActions.rcl_action_update_goal_state(handle.NativeHandle, (int)RclActionGoalEvent.CancelGoal);
+              if (stateRet == RclActionRet.Ok)
+              {
+                handle.CachedStatus = ActionGoalStatus.Canceling;
+                handle.MarkCancelRequested();
+              }
+            }
+          }
+          if (accepted.Count > 0)
+          {
+            returnCode = (sbyte)ActionCancelErrorCode.None;
+            _ = NativeRclActions.rclcs_action_publish_status(ref serverHandle);
+          }
+          else if (candidates.Count > 0)
+          {
+            returnCode = (sbyte)ActionCancelErrorCode.Rejected;
+          }
+          _ = NativeRclActions.rclcs_action_send_cancel_response(
+            ref serverHandle, ref header, returnCode, acceptedBuf, (UIntPtr)accepted.Count);
+        }
+      }
+    }
+
+    private void TakeResultRequests()
+    {
+      for (int i = 0; i < MaxEventsPerDirectDrain; i++)
+      {
+        var header = default(rcl_rmw_request_id_t);
+        bool sendNow = false;
+        ActionGoalStatus status = ActionGoalStatus.Unknown;
+        TResult payload = default(TResult);
+        using (Message req = actionDef.CreateGetResultRequest())
+        {
+          var internals = (MessageInternals)req;
+          lock (mutex)
+          {
+            if (disposed) { return; }
+            int ret = NativeRclActions.rcl_action_take_result_request(ref serverHandle, ref header, internals.Handle);
+            if (ret == RclActionRet.ServerTakeFailed) { return; }
+            if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+            internals.ReadNativeMessage();
+            actionDef.ReadGetResultRequest(req, out byte[] rawId);
+            ActionUuid id = ActionUuid.FromBytes(rawId);
+            if (!goals.TryGetValue(id, out var handle))
+            {
+              sendNow = true;
+              status = ActionGoalStatus.Unknown;
+              payload = new TResult();
+            }
+            else if (handle.CachedStatus == ActionGoalStatus.Succeeded
+                     || handle.CachedStatus == ActionGoalStatus.Aborted
+                     || handle.CachedStatus == ActionGoalStatus.Canceled)
+            {
+              sendNow = true;
+              status = handle.CachedStatus;
+              payload = handle.TerminalResult != null ? handle.TerminalResult : new TResult();
+            }
+            else
+            {
+              handle.ResultWaiters.Add(header);
+            }
+          }
+        }
+        if (sendNow)
+        {
+          SendResultResponse(header, status, payload);
+        }
+      }
+    }
+
+    private void SendResultResponse(rcl_rmw_request_id_t header, ActionGoalStatus status, TResult result)
+    {
+      using (Message resp = actionDef.CreateGetResultResponse())
+      {
+        actionDef.WriteGetResultResponse(resp, (sbyte)status, result != null ? result : new TResult());
+        var internals = (MessageInternals)resp;
+        internals.WriteNativeMessage();
+        lock (mutex)
+        {
+          if (disposed) { return; }
+          _ = NativeRclActions.rcl_action_send_result_response(ref serverHandle, ref header, internals.Handle);
+        }
+      }
+    }
+  }
+}

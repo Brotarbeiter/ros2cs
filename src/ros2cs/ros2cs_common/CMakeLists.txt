@@ -32,6 +32,7 @@ set(CSBUILD_TOOL "DotNetCore")
 find_package(DotNETExtra REQUIRED)
 
 set(CS_INTERFACES
+  Action.cs
   Message.cs
   loader/GlobalVariables.cs
   loader/DllLoadUtils.cs

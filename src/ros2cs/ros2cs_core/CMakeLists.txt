@@ -47,6 +47,8 @@ find_package(DotNETExtra REQUIRED)
 
 # Used by ros2cs_native
 find_package(rcl REQUIRED)
+find_package(rcl_action REQUIRED)
+find_package(action_msgs REQUIRED)
 find_package(rcutils REQUIRED)
 find_package(rmw REQUIRED)
 find_package(rosidl_generator_c REQUIRED)
@@ -124,12 +126,15 @@ endfunction()
 add_library(
   ros2cs_native SHARED
   native/abi_layout_checks.c
+  native/rcl_action_native_interface.c
   native/rcl_native_interface.c
   native/rmw_native_interface.c
 )
 
 ros2cs_target_dependencies(ros2cs_native
   "rcl"
+  "rcl_action"
+  "action_msgs"
   "rcutils"
   "rmw"
   "rosidl_generator_c"
@@ -144,6 +149,7 @@ endif()
 
 set(CS_INTERFACES
   interfaces/INode.cs
+  interfaces/IAction.cs
   interfaces/IClient.cs
   interfaces/IService.cs
   interfaces/IPublisher.cs
@@ -153,10 +159,12 @@ set(CS_INTERFACES
 set(CS_NATIVE
   native/RCLRet.cs
   native/NativeRcl.cs
+  native/NativeRcl.Actions.cs
   native/NativeRcl.Entities.cs
   native/NativeRclInterface.cs
   native/NativeRmwInterface.cs
   native/NativeTypes.cs
+  native/NativeTypes.Actions.cs
 )
 
 set(CS_UTILS
@@ -168,12 +176,17 @@ set(CS_SOURCES
   ${CS_NATIVE}
   ${CS_UTILS}
   Clock.cs
+  action/ActionClient.cs
+  action/ActionClient.Dispatch.cs
+  action/ActionServer.cs
+  action/ActionServer.Dispatch.cs
   Client.cs
   client/Client.Requests.cs
   client/Client.PendingTasksView.cs
   Service.cs
   NativeReleaseResult.cs
   Node.cs
+  node/Node.Actions.cs
   node/Node.Entities.cs
   node/Node.Graph.cs
   NodeOptions.cs
@@ -183,10 +196,12 @@ set(CS_SOURCES
   runtime/Ros2cs.Lifecycle.cs
   runtime/Ros2cs.Nodes.cs
   runtime/Ros2cs.Spin.cs
+  runtime/Ros2cs.SpinActions.cs
   runtime/Ros2cs.SpinHelpers.cs
   Subscription.cs
   TopicNamesAndTypes.cs
   WaitSet.cs
+  waitset/WaitSet.Actions.cs
   waitset/WaitSet.Registration.cs
   waitset/WaitSet.Storage.cs
   properties/AssemblyInfo.cs
