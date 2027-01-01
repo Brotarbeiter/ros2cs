@@ -339,6 +339,31 @@ if(STANDALONE_BUILD)
     find_package(${_library_name} QUIET)
 
     if(${${_library_name}_FOUND})
+      # action_msgs in standalone/ links all unique_identifier_msgs runtime, typesupport, and py libs on Linux.
+      if(UNIX AND "${_library_name}" STREQUAL "unique_identifier_msgs")
+        foreach(_target_suffix
+          rosidl_typesupport_fastrtps_c
+          rosidl_typesupport_fastrtps_cpp
+          rosidl_typesupport_introspection_c
+          rosidl_typesupport_introspection_cpp
+          rosidl_generator_py)
+          set(_uid_target "unique_identifier_msgs::unique_identifier_msgs__${_target_suffix}")
+          if(TARGET "${_uid_target}")
+            fetch_target_lib(${_uid_target})
+            list(APPEND REQ_STANDALONE_LIBS ${unique_identifier_msgs_unique_identifier_msgs__${_target_suffix}_LIB_PATH})
+          else()
+            unset(_uid_fallback_lib CACHE)
+            find_library(_uid_fallback_lib
+              NAMES "unique_identifier_msgs__${_target_suffix}"
+              PATHS "${unique_identifier_msgs_DIR}/../../../lib"
+              NO_DEFAULT_PATH)
+            if(_uid_fallback_lib)
+              list(APPEND REQ_STANDALONE_LIBS "${_uid_fallback_lib}")
+            endif()
+          endif()
+        endforeach()
+      endif()
+
       # Get rmw_dds_common typesupports for dds implementations
       if("${_library_name}" STREQUAL "rmw_dds_common")
         ament_index_get_resources(middleware_implementations "rmw_typesupport")
