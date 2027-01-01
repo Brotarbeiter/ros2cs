@@ -238,5 +238,40 @@ namespace ROS2.Test
             shutdownWatch.Stop();
             Assert.That(shutdownWatch.Elapsed, Is.LessThan(FastInterruptBudget));
         }
+
+        [Test]
+        public void SpinOnceReturnsFalseImmediatelyIfAllEntitiesDisposedBeforeRegistration()
+        {
+            string previousFallback = Environment.GetEnvironmentVariable("ROS2CS_SPIN_FALLBACK");
+            if (Ros2cs.Ok())
+            {
+                Ros2cs.Shutdown();
+            }
+            Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", "waitset");
+            try
+            {
+                Ros2cs.Init();
+                using var node = Ros2cs.CreateNode("guard_empty_reg_" + Guid.NewGuid().ToString("N"));
+                var subscription = node.CreateSubscription<std_msgs.msg.Int32>(
+                    "guard_empty_reg_topic_" + Guid.NewGuid().ToString("N"), _ => { });
+                Ros2cs.SpinSnapshotReadyHookForTests = () => subscription.Dispose();
+
+                var watch = Stopwatch.StartNew();
+                bool waited = Ros2cs.SpinOnce(node, 5.0);
+                watch.Stop();
+
+                Assert.That(waited, Is.False);
+                Assert.That(watch.Elapsed, Is.LessThan(FastInterruptBudget));
+            }
+            finally
+            {
+                Ros2cs.SpinSnapshotReadyHookForTests = null;
+                if (Ros2cs.Ok())
+                {
+                    Ros2cs.Shutdown();
+                }
+                Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
+            }
+        }
     }
 }

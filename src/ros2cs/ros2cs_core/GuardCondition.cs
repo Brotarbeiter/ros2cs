@@ -26,7 +26,7 @@ namespace ROS2
   /// Guard conditions created via <see cref="Ros2cs.CreateGuardCondition"/> are also disposed
   /// automatically by <see cref="Ros2cs.Shutdown"/> before context finalization.
   /// </remarks>
-  public sealed class GuardCondition : IDisposable
+  internal sealed class GuardCondition : IDisposable
   {
     private readonly object mutex = new object();
     private readonly Action<GuardCondition> onDisposed;

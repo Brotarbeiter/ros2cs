@@ -50,7 +50,7 @@ namespace ROS2
     private static readonly object mutex = new object();
     // Guards native context validation/finalization without participating in node lock ordering.
     private static readonly object contextMutex = new object();
-    // Wait set access is serialized separately so shutdown waits for at most the active SpinOnce timeout.
+    // Wait set access is serialized separately; Shutdown triggers WakeSpin() to interrupt active waits promptly.
     private static readonly object waitSetMutex = new object();
     private const int FinalizerWaitSetMutexTimeoutMs = 100;
     [ThreadStatic]
@@ -159,12 +159,14 @@ namespace ROS2
       return RmwImplementation.Value;
     }
 
-    /// <summary>Create a guard condition bound to the active Ros2cs context.</summary>
+    /// <summary>Create an internal guard condition bound to the active Ros2cs context.</summary>
     /// <remarks>
+    /// Kept internal because user callers cannot attach custom guard conditions to the process wait set;
+    /// use <see cref="WakeSpin"/> to interrupt waiting spin threads.
     /// Call <see cref="GuardCondition.Dispose"/> to release it early; any remaining live guard
     /// conditions are disposed automatically by <see cref="Shutdown"/> before context finalization.
     /// </remarks>
-    public static GuardCondition CreateGuardCondition()
+    internal static GuardCondition CreateGuardCondition()
     {
       lock (mutex)
       {
@@ -182,7 +184,12 @@ namespace ROS2
     /// Wake any active <see cref="SpinOnce(INode,double)"/> or <see cref="Spin(INode,double)"/>
     /// wait immediately in both wait-set and direct-spin modes.
     /// </summary>
-    /// <remarks>Safe to call from any thread, including concurrently with shutdown.</remarks>
+    /// <remarks>
+    /// Safe to call from any thread, including concurrently with shutdown.
+    /// If called while no <see cref="SpinOnce(INode,double)"/> is waiting, the wakeup signal is
+    /// retained so the next wait-set or direct <see cref="SpinOnce(INode,double)"/> with registered
+    /// entities returns immediately.
+    /// </remarks>
     public static void WakeSpin()
     {
       GuardCondition wakeup = spinWakeupGuardCondition;
