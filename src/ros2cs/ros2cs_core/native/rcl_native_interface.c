@@ -461,3 +461,16 @@ void rclcs_ros_clock_dispose(rcl_clock_t * clock_handle)
   rcl_clock_fini(clock_handle);
   free(clock_handle);
 }
+
+ROSIDL_GENERATOR_C_EXPORT
+int rclcs_guard_condition_init(rcl_guard_condition_t * guard_condition, rcl_context_t * context)
+{
+  if (guard_condition == NULL || context == NULL)
+  {
+    return (int)RCL_RET_INVALID_ARGUMENT;
+  }
+  *guard_condition = rcl_get_zero_initialized_guard_condition();
+  // Construct default options in native code to avoid passing rcl_guard_condition_options_t by value via P/Invoke.
+  rcl_guard_condition_options_t options = rcl_guard_condition_get_default_options();
+  return (int)rcl_guard_condition_init(guard_condition, context, options);
+}

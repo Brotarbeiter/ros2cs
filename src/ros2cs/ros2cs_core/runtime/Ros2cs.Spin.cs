@@ -43,7 +43,7 @@ namespace ROS2
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
-        if (!SpinOnce(node, timeoutSec))
+        if (!SpinOnce(node, timeoutSec) && initialized)
         {
           // No entities registered; sleep to avoid busy-waiting before retrying.
           Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
@@ -61,7 +61,7 @@ namespace ROS2
       ValidateSpinTimeout(timeoutSec);
       while (initialized)
       {
-        if (!SpinOnce(nodes, timeoutSec))
+        if (!SpinOnce(nodes, timeoutSec) && initialized)
         {
           // No entities registered; sleep to avoid busy-waiting before retrying.
           Thread.Sleep(TimeSpan.FromSeconds(timeoutSec));
@@ -213,8 +213,9 @@ namespace ROS2
               return false;
             }
 
+            GuardCondition wakeGuard = spinWakeupGuardCondition;
             ulong totalSub = (ulong)subscriptionCount;
-            ulong totalGuard = 0;
+            ulong totalGuard = wakeGuard != null ? 1UL : 0UL;
             ulong totalTimer = 0;
             ulong totalCli = (ulong)clientCount;
             ulong totalSrv = (ulong)serviceCount;
@@ -231,6 +232,11 @@ namespace ROS2
               (ulong)actionClientCount,
               (ulong)actionServerCount
             );
+            if (wakeGuard != null)
+            {
+              AddResult guardResult = WaitSet.TryAddGuardCondition(wakeGuard, out _);
+              ThrowIfWaitSetFull(guardResult, "guard_condition");
+            }
             int registeredSubscriptionCount = 0;
             for (int i = 0; i < subscriptionCount; i++)
             {

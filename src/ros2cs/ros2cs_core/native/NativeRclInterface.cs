@@ -276,5 +276,14 @@ namespace ROS2
         nativeROS2CS,
         "rclcs_dispose_topic_names_and_types"),
         typeof(DisposeTopicNamesAndTypesType));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int GuardConditionInitType(ref rcl_guard_condition_t guardCondition, ref rcl_context_t context);
+    internal static GuardConditionInitType
+        rclcs_guard_condition_init =
+        (GuardConditionInitType)Marshal.GetDelegateForFunctionPointer(dllLoadUtils.GetProcAddress(
+        nativeROS2CS,
+        "rclcs_guard_condition_init"),
+        typeof(GuardConditionInitType));
   }
 }

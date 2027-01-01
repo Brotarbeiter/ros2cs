@@ -1,0 +1,200 @@
+// Copyright (c) 2026 Jianbin Liu.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using System;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+
+namespace ROS2.Test
+{
+    [TestFixture]
+    public class GuardConditionTest
+    {
+        private static readonly TimeSpan WaitActiveTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan FastInterruptBudget = TimeSpan.FromMilliseconds(1500);
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Ros2cs.Ok())
+            {
+                Ros2cs.Shutdown();
+            }
+        }
+
+        [Test]
+        public void CreateGuardConditionRequiresInit()
+        {
+            if (Ros2cs.Ok())
+            {
+                Ros2cs.Shutdown();
+            }
+            Assert.Throws<InvalidOperationException>(() => Ros2cs.CreateGuardCondition());
+
+            Ros2cs.Init();
+            using (var gc = Ros2cs.CreateGuardCondition())
+            {
+                Assert.That(gc.IsDisposed, Is.False);
+            }
+            Ros2cs.Shutdown();
+            Assert.Throws<InvalidOperationException>(() => Ros2cs.CreateGuardCondition());
+        }
+
+        [Test]
+        public void GuardConditionTriggerDisposeAndConcurrentRaceSafety()
+        {
+            Ros2cs.Init();
+            var gc = Ros2cs.CreateGuardCondition();
+            Assert.DoesNotThrow(() => gc.Trigger());
+            Assert.That(gc.TryTrigger(), Is.True);
+            gc.Dispose();
+            Assert.That(gc.IsDisposed, Is.True);
+            Assert.DoesNotThrow(() => gc.Dispose());
+            Assert.Throws<ObjectDisposedException>(() => gc.Trigger());
+            Assert.That(gc.TryTrigger(), Is.False);
+
+            // Race concurrent TryTrigger calls against Dispose to guard the rcl_trigger/rcl_fini boundary.
+            for (int iteration = 0; iteration < 20; iteration++)
+            {
+                var raced = Ros2cs.CreateGuardCondition();
+                using var start = new ManualResetEventSlim(false);
+                Task[] triggers = new Task[4];
+                for (int t = 0; t < triggers.Length; t++)
+                {
+                    triggers[t] = Task.Run(() =>
+                    {
+                        start.Wait();
+                        for (int k = 0; k < 200; k++)
+                        {
+                            raced.TryTrigger();
+                        }
+                    });
+                }
+                start.Set();
+                Thread.Yield();
+                raced.Dispose();
+                Assert.That(Task.WaitAll(triggers, TimeSpan.FromSeconds(5)), Is.True);
+                Assert.That(raced.IsDisposed, Is.True);
+            }
+        }
+
+        [Test]
+        public void ShutdownDisposesUndisposedGuardConditions()
+        {
+            Ros2cs.Init();
+            var gc = Ros2cs.CreateGuardCondition();
+            Assert.That(gc.IsDisposed, Is.False);
+            Ros2cs.Shutdown();
+            Assert.That(gc.IsDisposed, Is.True);
+            Assert.That(gc.TryTrigger(), Is.False);
+        }
+
+        [Test]
+        public void WakeSpinAndShutdownInterruptWaitSetSpinOnceImmediately()
+        {
+            RunWakeAndShutdownTest("waitset");
+        }
+
+        [Test]
+        public void WakeSpinAndShutdownInterruptDirectSpinFallbackImmediately()
+        {
+            RunWakeAndShutdownTest("direct");
+        }
+
+        private static void RunWakeAndShutdownTest(string spinMode)
+        {
+            string previousFallback = Environment.GetEnvironmentVariable("ROS2CS_SPIN_FALLBACK");
+            if (Ros2cs.Ok())
+            {
+                Ros2cs.Shutdown();
+            }
+            Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", spinMode);
+            try
+            {
+                Ros2cs.Init();
+                using var node = Ros2cs.CreateNode("guard_wake_" + Guid.NewGuid().ToString("N"));
+                node.CreateSubscription<std_msgs.msg.Int32>("guard_wake_topic_" + Guid.NewGuid().ToString("N"), _ => { });
+
+                // WakeSpin interrupts a 5-second wait promptly without shutting down Ros2cs.
+                Task<bool> wakeTask = Task.Run(() => Ros2cs.SpinOnce(node, 5.0));
+                Assert.That(SpinWait.SpinUntil(() => Ros2cs.IsSpinActiveForTests, WaitActiveTimeout), Is.True);
+                var wakeWatch = Stopwatch.StartNew();
+                Ros2cs.WakeSpin();
+                Assert.That(wakeTask.Wait(FastInterruptBudget), Is.True, "WakeSpin did not interrupt " + spinMode + " spin promptly");
+                wakeWatch.Stop();
+                Assert.That(wakeTask.Result, Is.True);
+                Assert.That(wakeWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+
+                // Shutdown interrupts a 5-second wait promptly via WakeSpin before acquiring waitSetMutex.
+                Task<bool> shutdownSpinTask = Task.Run(() => Ros2cs.SpinOnce(node, 5.0));
+                Assert.That(SpinWait.SpinUntil(() => Ros2cs.IsSpinActiveForTests, WaitActiveTimeout), Is.True);
+                var shutdownWatch = Stopwatch.StartNew();
+                Ros2cs.Shutdown();
+                shutdownWatch.Stop();
+                Assert.That(shutdownSpinTask.Wait(FastInterruptBudget), Is.True, "Shutdown did not interrupt " + spinMode + " spin promptly");
+                Assert.That(shutdownWatch.Elapsed, Is.LessThan(FastInterruptBudget));
+            }
+            finally
+            {
+                if (Ros2cs.Ok())
+                {
+                    Ros2cs.Shutdown();
+                }
+                Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
+            }
+        }
+
+        [Test]
+        public void WaitSetRegistersAndCompactsReadyGuardCondition()
+        {
+            string previousFallback = Environment.GetEnvironmentVariable("ROS2CS_SPIN_FALLBACK");
+            if (Ros2cs.Ok())
+            {
+                Ros2cs.Shutdown();
+            }
+            Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", "waitset");
+            try
+            {
+                Ros2cs.Init();
+                WaitSet waitSet = Ros2cs.GetWaitSetForTests();
+                using var gc = Ros2cs.CreateGuardCondition();
+
+                waitSet.Resize(0, 0, 0, 1, 0, 0, 0);
+                Assert.That(waitSet.GuardConditionCount, Is.EqualTo(1UL));
+                Assert.That(waitSet.TryAddGuardCondition(gc, out ulong index), Is.EqualTo(AddResult.SUCCESS));
+                Assert.That(index, Is.EqualTo(0UL));
+                Assert.That(waitSet.Wait(TimeSpan.FromMilliseconds(50)), Is.False);
+
+                waitSet.Resize(0, 0, 0, 1, 0, 0, 0);
+                Assert.That(waitSet.TryAddGuardCondition(gc, out _), Is.EqualTo(AddResult.SUCCESS));
+                gc.Trigger();
+                Assert.That(waitSet.Wait(TimeSpan.FromSeconds(2)), Is.True);
+
+                GuardCondition[] ready = { gc };
+                Assert.That(waitSet.CompactReady(ready, 1, WaitSetEntityKind.GuardCondition), Is.EqualTo(1));
+                Assert.That(ReferenceEquals(ready[0], gc), Is.True);
+            }
+            finally
+            {
+                if (Ros2cs.Ok())
+                {
+                    Ros2cs.Shutdown();
+                }
+                Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
+            }
+        }
+    }
+}

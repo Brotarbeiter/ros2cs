@@ -86,6 +86,9 @@ namespace ROS2
       new Lazy<string>(() => Utils.PtrToString(NativeRmwInterface.rmw_native_interface_get_implementation_identifier()));
     private const string DirectSpinFallbackEnvVar = "ROS2CS_SPIN_FALLBACK";
     private static WaitSet WaitSet;
+    private static readonly AutoResetEvent directSpinWakeEvent = new AutoResetEvent(false);
+    private static readonly List<GuardCondition> guardConditions = new List<GuardCondition>();
+    private static volatile GuardCondition spinWakeupGuardCondition;
     private static bool destructorFinalizerSuppressed;
     private static volatile bool useDirectSpinFallback;
     private static volatile string directSpinFallbackReason;
@@ -152,6 +155,48 @@ namespace ROS2
     public static string GetRMWImplementation()
     {
       return RmwImplementation.Value;
+    }
+
+    /// <summary>Create a guard condition bound to the active Ros2cs context.</summary>
+    /// <remarks>
+    /// Call <see cref="GuardCondition.Dispose"/> to release it early; any remaining live guard
+    /// conditions are disposed automatically by <see cref="Shutdown"/> before context finalization.
+    /// </remarks>
+    public static GuardCondition CreateGuardCondition()
+    {
+      lock (mutex)
+      {
+        if (!initialized || contextFinalized)
+        {
+          throw new InvalidOperationException("Ros2cs must be initialized before creating a GuardCondition.");
+        }
+        var guardCondition = new GuardCondition(ref global_context, UnregisterGuardCondition);
+        guardConditions.Add(guardCondition);
+        return guardCondition;
+      }
+    }
+
+    /// <summary>
+    /// Wake any active <see cref="SpinOnce(INode,double)"/> or <see cref="Spin(INode,double)"/>
+    /// wait immediately in both wait-set and direct-spin modes.
+    /// </summary>
+    /// <remarks>Safe to call from any thread, including concurrently with shutdown.</remarks>
+    public static void WakeSpin()
+    {
+      GuardCondition wakeup = spinWakeupGuardCondition;
+      if (wakeup != null)
+      {
+        wakeup.TryTrigger();
+      }
+      directSpinWakeEvent.Set();
+    }
+
+    private static void UnregisterGuardCondition(GuardCondition guardCondition)
+    {
+      lock (mutex)
+      {
+        guardConditions.Remove(guardCondition);
+      }
     }
 
     /// <summary> Whether ros2 C# is initialized </summary>
