@@ -14,7 +14,7 @@
 //
 // Inspired by the compile-time ABI layout checks proposed in
 // RobotecAI/ros2cs PR #73 (native/lyrical_abi_checks.c), generalized here
-// across Humble, Jazzy, and Lyrical x86_64 builds.
+// across Humble, Jazzy, and Lyrical 64-bit builds (validated on x86_64 Linux and Windows).
 //
 // These assertions detect struct size and field offset drift between the
 // active ROS 2 C headers and NativeTypes.cs. They do not replace semantic ABI
@@ -47,15 +47,13 @@
 CHECK_SIZE(void *, 8);
 CHECK_SIZE(size_t, 8);
 
+// Interop structs passed directly across P/Invoke.
 CHECK_SIZE(rcl_allocator_t, 40);
 CHECK_OFFSET(rcl_allocator_t, allocate, 0);
 CHECK_OFFSET(rcl_allocator_t, deallocate, 8);
 CHECK_OFFSET(rcl_allocator_t, reallocate, 16);
 CHECK_OFFSET(rcl_allocator_t, zero_allocate, 24);
 CHECK_OFFSET(rcl_allocator_t, state, 32);
-
-CHECK_SIZE(rcl_arguments_t, 8);
-CHECK_OFFSET(rcl_arguments_t, impl, 0);
 
 CHECK_SIZE(rcl_init_options_t, 8);
 CHECK_OFFSET(rcl_init_options_t, impl, 0);
@@ -104,14 +102,6 @@ CHECK_OFFSET(rcl_wait_set_t, events, 80);
 CHECK_OFFSET(rcl_wait_set_t, size_of_events, 88);
 CHECK_OFFSET(rcl_wait_set_t, impl, 96);
 
-CHECK_SIZE(rcl_clock_t, 80);
-CHECK_OFFSET(rcl_clock_t, type, 0);
-CHECK_OFFSET(rcl_clock_t, jump_callbacks, 8);
-CHECK_OFFSET(rcl_clock_t, num_jump_callbacks, 16);
-CHECK_OFFSET(rcl_clock_t, get_now, 24);
-CHECK_OFFSET(rcl_clock_t, data, 32);
-CHECK_OFFSET(rcl_clock_t, allocator, 40);
-
 CHECK_SIZE(rcl_action_client_t, 8);
 CHECK_OFFSET(rcl_action_client_t, impl, 0);
 
@@ -124,4 +114,17 @@ CHECK_OFFSET(rcl_action_goal_info_t, stamp, 16);
 
 CHECK_SIZE(rcl_action_goal_state_t, 1);
 CHECK_SIZE(rcl_action_goal_event_t, 4);
+
+// Documentation-only mirrors (runtime ownership uses opaque IntPtr wrappers);
+// kept here as a conservative guard against unexpected upstream struct layout changes.
+CHECK_SIZE(rcl_arguments_t, 8);
+CHECK_OFFSET(rcl_arguments_t, impl, 0);
+
+CHECK_SIZE(rcl_clock_t, 80);
+CHECK_OFFSET(rcl_clock_t, type, 0);
+CHECK_OFFSET(rcl_clock_t, jump_callbacks, 8);
+CHECK_OFFSET(rcl_clock_t, num_jump_callbacks, 16);
+CHECK_OFFSET(rcl_clock_t, get_now, 24);
+CHECK_OFFSET(rcl_clock_t, data, 32);
+CHECK_OFFSET(rcl_clock_t, allocator, 40);
 #endif
