@@ -117,7 +117,7 @@ namespace ROS2
       internal int TerminalDrainBatches;
     }
 
-    private readonly TAction actionDef = new TAction();
+    private readonly TAction actionDef;
     private readonly Node node;
     private readonly object mutex = new object();
     private readonly Dictionary<long, PendingGoalRequest> pendingGoals = new Dictionary<long, PendingGoalRequest>();
@@ -145,12 +145,15 @@ namespace ROS2
     {
       if (string.IsNullOrEmpty(actionName))
       {
+        disposed = true;
+        GC.SuppressFinalize(this);
         throw new ArgumentException("Action name must not be null or empty.", nameof(actionName));
       }
       ActionName = actionName;
       this.node = node;
       try
       {
+        actionDef = new TAction();
         using (var g = new OptionalQosScope(goalServiceQos))
         using (var r = new OptionalQosScope(resultServiceQos))
         using (var c = new OptionalQosScope(cancelServiceQos))
@@ -203,7 +206,7 @@ namespace ROS2
     {
       if (removeFromNode && !disposed)
       {
-        node.RemoveActionClient(this);
+        if (node != null) { node.RemoveActionClient(this); }
         return;
       }
 
@@ -217,7 +220,7 @@ namespace ROS2
         disposed = true;
         failCallbacks = DrainPendingFailuresLocked();
 
-        if (!node.IsDisposed)
+        if (node != null && !node.IsDisposed)
         {
           int ret = NativeRclActions.rcl_action_client_fini(ref clientHandle, ref node.nodeHandle);
           if (disposing && ret != RclActionRet.Ok)

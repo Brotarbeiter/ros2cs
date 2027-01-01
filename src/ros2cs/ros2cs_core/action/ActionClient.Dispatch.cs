@@ -144,8 +144,9 @@ namespace ROS2
     {
       if (ready.GoalResponseReady) { TakeGoalResponses(); }
       // Drain feedback before terminal status or result responses retire callbacks, even if
-      // rcl_wait flagged only status or result ready in this snapshot.
-      if (ready.FeedbackReady || ready.StatusReady || ready.ResultResponseReady) { TakeFeedbacks(); }
+      // rcl_wait flagged only status or result ready in this snapshot, and drain pending
+      // terminal goals even when no new feedback event arrives.
+      if (ready.FeedbackReady || ready.StatusReady || ready.ResultResponseReady || hasPendingTerminalDrain) { TakeFeedbacks(); }
       if (ready.StatusReady) { TakeStatuses(); }
       if (ready.CancelResponseReady) { TakeCancelResponses(); }
       if (ready.ResultResponseReady) { TakeResultResponses(); }
@@ -167,6 +168,8 @@ namespace ROS2
         PendingGoalRequest pending = null;
         ClientGoalHandle<TAction, TGoal, TResult, TFeedback> handle = null;
         List<Action> bufferedCallbacks = null;
+        List<Action> drainedCallbacks = null;
+        bool wakeForTerminalDrain = false;
         using (Message resp = actionDef.CreateSendGoalResponse())
         {
           var internals = (MessageInternals)resp;
@@ -182,17 +185,37 @@ namespace ROS2
             if (!pendingGoals.TryGetValue(header.sequence_number, out pending)) { continue; }
             pendingGoals.Remove(header.sequence_number);
             pendingGoalIds.Remove(pending.GoalId);
+            bool hasEarlyStatus = TryTakePendingStatusLocked(pending.GoalId, out ActionGoalStatus earlyStatus);
             actionDef.ReadSendGoalResponse(resp, out bool accepted, out int sec, out uint nanosec);
             handle = new ClientGoalHandle<TAction, TGoal, TResult, TFeedback>(this, pending.GoalId, accepted, sec, nanosec);
             if (accepted)
             {
-              trackedGoals[pending.GoalId] = new TrackedGoal { Handle = handle, FeedbackCallback = pending.FeedbackCallback };
+              var tracked = new TrackedGoal { Handle = handle, FeedbackCallback = pending.FeedbackCallback };
+              trackedGoals[pending.GoalId] = tracked;
+              bufferedCallbacks = BuildBufferedCallbacksLocked(pending.GoalId, pending.FeedbackCallback, accepted: true);
+              if (hasEarlyStatus)
+              {
+                handle.SetStatus(earlyStatus);
+                if (earlyStatus == ActionGoalStatus.Succeeded
+                    || earlyStatus == ActionGoalStatus.Canceled
+                    || earlyStatus == ActionGoalStatus.Aborted)
+                {
+                  drainedCallbacks = DrainQueuedFeedbacksLocked(out bool drainReachedEmpty);
+                  wakeForTerminalDrain = RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
+                }
+              }
             }
-            bufferedCallbacks = BuildBufferedCallbacksLocked(pending.GoalId, pending.FeedbackCallback, accepted);
+            else
+            {
+              bufferedCallbacks = BuildBufferedCallbacksLocked(pending.GoalId, pending.FeedbackCallback, accepted: false);
+            }
           }
         }
-        InvokeAll(bufferedCallbacks);
+        if (wakeForTerminalDrain) { Ros2cs.WakeSpin(); }
+        // Complete the goal handle task before invoking feedback callbacks so callbacks reading the task cannot deadlock.
         pending.Completion.TrySetResult(handle);
+        InvokeAll(bufferedCallbacks);
+        InvokeAll(drainedCallbacks);
       }
     }
 
@@ -201,6 +224,7 @@ namespace ROS2
       for (int n = 0; n < MaxEventsPerDirectDrain; n++)
       {
         List<Action> feedbackCallbacks = null;
+        bool wakeForTerminalDrain = false;
         lock (mutex)
         {
           if (disposed) { return; }
@@ -224,9 +248,9 @@ namespace ROS2
               for (int i = 0; i < count; i++)
               {
                 ActionUuid id = ActionUuid.FromBytesAt(idBuf, i * 16);
+                var status = (ActionGoalStatus)(sbyte)stBuf[i];
                 if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
                 {
-                  var status = (ActionGoalStatus)(sbyte)stBuf[i];
                   tracked.Handle.SetStatus(status);
                   if (status == ActionGoalStatus.Succeeded || status == ActionGoalStatus.Canceled || status == ActionGoalStatus.Aborted)
                   {
@@ -237,9 +261,16 @@ namespace ROS2
                     }
                     if (trackedGoals.TryGetValue(id, out TrackedGoal current))
                     {
-                      RetireTerminalGoalLocked(id, current, drainReachedEmpty);
+                      if (RetireTerminalGoalLocked(id, current, drainReachedEmpty))
+                      {
+                        wakeForTerminalDrain = true;
+                      }
                     }
                   }
+                }
+                else
+                {
+                  RecordPendingStatusLocked(id, status);
                 }
               }
             }
@@ -250,6 +281,7 @@ namespace ROS2
             if (statusesPtr != IntPtr.Zero) { NativeRclActions.rclcs_action_free_buffer(statusesPtr); }
           }
         }
+        if (wakeForTerminalDrain) { Ros2cs.WakeSpin(); }
         InvokeAll(feedbackCallbacks);
       }
     }
@@ -275,10 +307,12 @@ namespace ROS2
           catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
         }
       }
+      bool stillPending = false;
       lock (mutex)
       {
-        if (!disposed) { RetireDrainedTerminalGoalsLocked(reachedEmpty: false); }
+        if (!disposed) { stillPending = RetireDrainedTerminalGoalsLocked(reachedEmpty: false); }
       }
+      if (stillPending) { Ros2cs.WakeSpin(); }
     }
 
     private void TakeCancelResponses()
@@ -335,6 +369,7 @@ namespace ROS2
         ActionResultResponse<TResult> result = null;
         List<Action> feedbackCallbacks = null;
         Exception drainError = null;
+        bool wakeForTerminalDrain = false;
         using (Message resp = actionDef.CreateGetResultResponse())
         {
           var internals = (MessageInternals)resp;
@@ -362,11 +397,12 @@ namespace ROS2
                 drainError = e;
               }
               tracked.Handle.SetStatus(goalStatus);
-              RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
+              wakeForTerminalDrain = RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
             }
             result = new ActionResultResponse<TResult>(goalStatus, payload);
           }
         }
+        if (wakeForTerminalDrain) { Ros2cs.WakeSpin(); }
         InvokeAll(feedbackCallbacks);
         pending.Completion.TrySetResult(result);
         if (drainError != null)

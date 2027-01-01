@@ -332,6 +332,33 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
       return;
     }
 
+@[if has_nested_fixed_array]@
+    if (_referencedOwnedScratch == null)
+    {
+      _referencedOwnedScratch = new System.Collections.Generic.HashSet<object>(ReferenceEqualityComparer.Instance);
+    }
+    _referencedOwnedScratch.Clear();
+    CollectLiveMessageReferences(_referencedOwnedScratch);
+    try
+    {
+      foreach (object element in elements)
+      {
+        if (element == null || _referencedOwnedScratch.Contains(element))
+        {
+          continue;
+        }
+        IDisposable disposable = element as IDisposable;
+        if (disposable != null && ownedSequenceElements.Remove(element))
+        {
+          disposable.Dispose();
+        }
+      }
+    }
+    finally
+    {
+      _referencedOwnedScratch.Clear();
+    }
+@[else]@
     foreach (object element in elements)
     {
       IDisposable disposable = element as IDisposable;
@@ -340,6 +367,7 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
         disposable.Dispose();
       }
     }
+@[end if]@
   }
 
   private void DisposeAllOwnedSequenceElements()
@@ -772,9 +800,13 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
           @(get_field_name(member.type, member.name, message_class)).Length != __native_array_size)
       {
 @[      if isinstance(member.type.value_type, (NamedType, NamespacedType))]@
-        DisposeOwnedSequenceElements(@(get_field_name(member.type, member.name, message_class)));
-@[      end if]@
+        var __old_elements = @(get_field_name(member.type, member.name, message_class));
         @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[__native_array_size];
+        // Dispose replaced sequence elements only after updating the field so cross-field references stay alive.
+        DisposeOwnedSequenceElements(__old_elements);
+@[      else]@
+        @(get_field_name(member.type, member.name, message_class)) = new @(get_dotnet_type(member.type.value_type))[__native_array_size];
+@[      end if]@
       }
 @[    end if]@
       for (int i = 0; i < __native_array_size; ++i)

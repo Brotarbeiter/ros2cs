@@ -151,7 +151,10 @@ namespace ROS2
         try
         {
           if (directDrain) { target.TakePendingEvents(); }
-          else if (clientReady != null && HasAnyReady(clientReady[i])) { target.ProcessReadyEvents(clientReady[i]); }
+          else if (clientReady != null && (HasAnyReady(clientReady[i]) || target.HasPendingTerminalDrain))
+          {
+            target.ProcessReadyEvents(clientReady[i]);
+          }
         }
         catch (Exception e)
         {

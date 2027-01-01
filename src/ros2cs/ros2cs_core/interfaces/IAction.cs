@@ -259,6 +259,7 @@ namespace ROS2
 
   internal interface IActionClientSpinTarget : IActionClientBase
   {
+    bool HasPendingTerminalDrain { get; }
     bool TryGetWaitSetCounts(out ActionWaitSetCounts counts);
     void ProcessReadyEvents(ActionClientReadyState ready);
     void TakePendingEvents();

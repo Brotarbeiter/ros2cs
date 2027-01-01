@@ -28,17 +28,76 @@ namespace ROS2
     private const int MaxTerminalDrainBatches = 4;
 
     private readonly HashSet<ActionUuid> pendingGoalIds = new HashSet<ActionUuid>();
+    private readonly Dictionary<ActionUuid, ActionGoalStatus> pendingGoalStatuses =
+      new Dictionary<ActionUuid, ActionGoalStatus>();
     private readonly Dictionary<ActionUuid, Queue<TFeedback>> pendingFeedbackBuffers =
       new Dictionary<ActionUuid, Queue<TFeedback>>();
+    private volatile bool hasPendingTerminalDrain;
+
+    bool IActionClientSpinTarget.HasPendingTerminalDrain { get { return hasPendingTerminalDrain; } }
+
+    internal bool HasPendingTerminalDrainForTests { get { return hasPendingTerminalDrain; } }
+
+    internal bool IsGoalTrackedForTests(ActionUuid id)
+    {
+      lock (mutex) { return trackedGoals.ContainsKey(id); }
+    }
+
+    internal bool MarkTerminalPendingDrainForTests(ActionUuid id)
+    {
+      bool marked = false;
+      lock (mutex)
+      {
+        if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
+        {
+          marked = RetireTerminalGoalLocked(id, tracked, drainReachedEmpty: false);
+        }
+      }
+      if (marked) { Ros2cs.WakeSpin(); }
+      return marked;
+    }
 
     private void ClearPendingFeedbackStateLocked()
     {
       pendingGoalIds.Clear();
+      pendingGoalStatuses.Clear();
+      hasPendingTerminalDrain = false;
       foreach (var queue in pendingFeedbackBuffers.Values)
       {
         DisposeFeedbackQueue(queue);
       }
       pendingFeedbackBuffers.Clear();
+    }
+
+    internal void RecordPendingStatusForTests(ActionUuid id, ActionGoalStatus status)
+    {
+      lock (mutex)
+      {
+        RecordPendingStatusLocked(id, status);
+      }
+    }
+
+    private void RecordPendingStatusLocked(ActionUuid id, ActionGoalStatus status)
+    {
+      if (!pendingGoalIds.Contains(id))
+      {
+        return;
+      }
+      if (pendingGoalStatuses.Count >= MaxBufferedFeedbackGoals && !pendingGoalStatuses.ContainsKey(id))
+      {
+        return;
+      }
+      pendingGoalStatuses[id] = status;
+    }
+
+    private bool TryTakePendingStatusLocked(ActionUuid id, out ActionGoalStatus status)
+    {
+      if (pendingGoalStatuses.TryGetValue(id, out status))
+      {
+        pendingGoalStatuses.Remove(id);
+        return true;
+      }
+      return false;
     }
 
     private static void DisposeFeedbackQueue(Queue<TFeedback> queue)
@@ -181,21 +240,24 @@ namespace ROS2
       return callbacks;
     }
 
-    private void RetireTerminalGoalLocked(ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty)
+    private bool RetireTerminalGoalLocked(ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty)
     {
       if (drainReachedEmpty || tracked.TerminalDrainBatches >= MaxTerminalDrainBatches)
       {
         tracked.FeedbackCallback = null;
         trackedGoals.Remove(id);
-        return;
+        return false;
       }
       tracked.TerminalPendingDrain = true;
       tracked.TerminalDrainBatches++;
+      hasPendingTerminalDrain = true;
+      return true;
     }
 
-    private void RetireDrainedTerminalGoalsLocked(bool reachedEmpty)
+    private bool RetireDrainedTerminalGoalsLocked(bool reachedEmpty)
     {
       List<ActionUuid> toRemove = null;
+      bool stillPending = false;
       foreach (var pair in trackedGoals)
       {
         if (pair.Value.TerminalPendingDrain)
@@ -205,6 +267,7 @@ namespace ROS2
             pair.Value.TerminalDrainBatches++;
             if (pair.Value.TerminalDrainBatches < MaxTerminalDrainBatches)
             {
+              stillPending = true;
               continue;
             }
           }
@@ -220,6 +283,8 @@ namespace ROS2
           trackedGoals.Remove(toRemove[i]);
         }
       }
+      hasPendingTerminalDrain = stillPending;
+      return stillPending;
     }
   }
 }

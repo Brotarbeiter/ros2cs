@@ -100,10 +100,7 @@ namespace ROS2Test
           }
         }
       }
-      finally
-      {
-        if (Ros2cs.Ok()) { Ros2cs.Shutdown(); }
-      }
+      finally { if (Ros2cs.Ok()) { Ros2cs.Shutdown(); } }
     }
 
     [Test]
@@ -122,16 +119,167 @@ namespace ROS2Test
           Assert.Throws<ArgumentNullException>(() =>
             serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
               "/ros2cs_action_null_async", null, asyncNull));
-          // Force GC finalizers to confirm rejected ActionServer instances never crash Dispose(false, false).
+          // Force GC finalizers to confirm rejected ActionServer and ActionClient instances never crash Dispose(false, false).
+          Assert.Throws<ArgumentException>(() =>
+            serverNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(""));
           GC.Collect();
           GC.WaitForPendingFinalizers();
           GC.Collect();
         }
       }
+      finally { if (Ros2cs.Ok()) { Ros2cs.Shutdown(); } }
+    }
+
+    [Test]
+    public void EarlyTerminalStatusAndBufferedFeedbackBeforeGoalResponseDoNotDropOrDeadlock()
+    {
+      if (!Ros2cs.Ok()) { Ros2cs.Init(); }
+      try
+      {
+        string actionName = "/ros2cs_action_early_" + Guid.NewGuid().ToString("N");
+        using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_early_srv_" + Guid.NewGuid().ToString("N")))
+        using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_early_cli_" + Guid.NewGuid().ToString("N")))
+        {
+          serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
+            actionName,
+            (id, goal) => ActionGoalResponse.AcceptAndExecute,
+            handle => handle.Succeed(new Fibonacci_Result { Sequence = new[] { 9 } }));
+
+          var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
+          var nodes = new List<INode> { serverNode, clientNode };
+          Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
+
+          var earlyId = ActionUuid.NewRandom();
+          Task<ClientGoalHandle<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>> goalTask = null;
+          int callbackRan = 0;
+          bool callbackSawCompletedTask = false;
+          goalTask = client.SendGoalAsync(
+            new Fibonacci_Goal { Order = 1 },
+            fb =>
+            {
+              // Reading the goal task inside a buffered feedback callback must not deadlock.
+              var h = goalTask.GetAwaiter().GetResult();
+              callbackSawCompletedTask = h.Accepted && h.Status == ActionGoalStatus.Succeeded;
+              Interlocked.Increment(ref callbackRan);
+            },
+            goalId: earlyId);
+          client.BufferPendingFeedbackForTests(earlyId, new Fibonacci_Feedback { Sequence = new[] { 7 } });
+          client.RecordPendingStatusForTests(earlyId, ActionGoalStatus.Succeeded);
+
+          SpinUntil(nodes, () => goalTask.IsCompleted, "early terminal goal response");
+          var handle = goalTask.GetAwaiter().GetResult();
+          Assert.That(handle.Accepted, Is.True);
+          Assert.That(handle.Status, Is.EqualTo(ActionGoalStatus.Succeeded));
+          Assert.That(Volatile.Read(ref callbackRan), Is.EqualTo(1));
+          Assert.That(callbackSawCompletedTask, Is.True);
+        }
+      }
+      finally { if (Ros2cs.Ok()) { Ros2cs.Shutdown(); } }
+    }
+
+    [Test]
+    public void WaitSetRetiresTerminalPendingDrainWithoutFurtherFeedbackEvents()
+    {
+      string previousFallback = Environment.GetEnvironmentVariable("ROS2CS_SPIN_FALLBACK");
+      if (Ros2cs.Ok()) { Ros2cs.Shutdown(); }
+      Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", "waitset");
+      try
+      {
+        Ros2cs.Init();
+        string actionName = "/ros2cs_action_wsretire_" + Guid.NewGuid().ToString("N");
+        using (var release = new ManualResetEventSlim(false))
+        using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_wsr_srv_" + Guid.NewGuid().ToString("N")))
+        using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_wsr_cli_" + Guid.NewGuid().ToString("N")))
+        {
+          serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
+            actionName,
+            (id, goal) => ActionGoalResponse.AcceptAndExecute,
+            handle =>
+            {
+              release.Wait(TimeSpan.FromSeconds(5));
+              handle.Succeed(new Fibonacci_Result { Sequence = new[] { 1 } });
+            });
+
+          var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
+          var nodes = new List<INode> { serverNode, clientNode };
+          Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
+
+          var goalId = ActionUuid.NewRandom();
+          var goalTask = client.SendGoalAsync(new Fibonacci_Goal { Order = 1 }, _ => { }, goalId: goalId);
+          SpinUntil(nodes, () => goalTask.IsCompleted, "waitset retire goal accepted");
+          // Drain any initial Accepted status so the feedback/status queues are completely idle.
+          Ros2cs.SpinOnce(clientNode, 0.05);
+          Assert.That(client.IsGoalTrackedForTests(goalId), Is.True);
+
+          Assert.That(client.MarkTerminalPendingDrainForTests(goalId), Is.True);
+          Assert.That(client.HasPendingTerminalDrainForTests, Is.True);
+
+          var sw = Stopwatch.StartNew();
+          Ros2cs.SpinOnce(clientNode, 5.0);
+          sw.Stop();
+          release.Set();
+          Assert.That(sw.ElapsedMilliseconds, Is.LessThan(1500), "WaitSet did not wake promptly for pending terminal drain");
+          Assert.That(client.IsGoalTrackedForTests(goalId), Is.False);
+          Assert.That(client.HasPendingTerminalDrainForTests, Is.False);
+        }
+      }
       finally
       {
         if (Ros2cs.Ok()) { Ros2cs.Shutdown(); }
+        Environment.SetEnvironmentVariable("ROS2CS_SPIN_FALLBACK", previousFallback);
       }
+    }
+
+    [Test]
+    public void ConcurrentDisposeDuringFeedbackDrainDoesNotThrowOrDeadlock()
+    {
+      if (!Ros2cs.Ok()) { Ros2cs.Init(); }
+      try
+      {
+        string actionName = "/ros2cs_action_dispdrain_" + Guid.NewGuid().ToString("N");
+        using (var serverNode = (IActionNode)Ros2cs.CreateNode("action_dd_srv_" + Guid.NewGuid().ToString("N")))
+        using (var clientNode = (IActionNode)Ros2cs.CreateNode("action_dd_cli_" + Guid.NewGuid().ToString("N")))
+        {
+          int stopFlood = 0;
+          serverNode.CreateActionServer<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(
+            actionName,
+            (id, goal) => ActionGoalResponse.AcceptAndExecute,
+            handle =>
+            {
+              using (var fb = new Fibonacci_Feedback { Sequence = new[] { 1 } })
+              {
+                while (Volatile.Read(ref stopFlood) == 0) { handle.PublishFeedback(fb); }
+              }
+              handle.Succeed(new Fibonacci_Result { Sequence = new[] { 1 } });
+            });
+
+          var client = clientNode.CreateActionClient<Fibonacci, Fibonacci_Goal, Fibonacci_Result, Fibonacci_Feedback>(actionName);
+          var nodes = new List<INode> { serverNode, clientNode };
+          Assert.That(client.WaitForActionServer(TimeSpan.FromSeconds(10)), Is.True);
+
+          var goalTask = client.SendGoalAsync(new Fibonacci_Goal { Order = 1 }, _ => { });
+          SpinUntil(nodes, () => goalTask.IsCompleted, "flood drain goal accepted");
+          var disposeTask = Task.Run(() =>
+          {
+            Thread.Sleep(20);
+            client.Dispose();
+          });
+          var sw = Stopwatch.StartNew();
+          try
+          {
+            while (!disposeTask.IsCompleted && sw.ElapsedMilliseconds < 3000)
+            {
+              Ros2cs.SpinOnce(nodes, 0.01);
+            }
+            Assert.That(disposeTask.Wait(2000), Is.True, "Concurrent client.Dispose deadlocked during feedback drain");
+          }
+          finally
+          {
+            Volatile.Write(ref stopFlood, 1);
+          }
+        }
+      }
+      finally { if (Ros2cs.Ok()) { Ros2cs.Shutdown(); } }
     }
 
     [Test]

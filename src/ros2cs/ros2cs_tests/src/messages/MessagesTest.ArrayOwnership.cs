@@ -82,6 +82,38 @@ namespace ROS2.Test
         }
 
         [Test]
+        public void DynamicSequenceShrinkDoesNotDisposeElementReferencedByFixedArray()
+        {
+            using var writer = new test_msgs.msg.MultiNested();
+            for (int i = 0; i < writer.Array_of_arrays.Length; i++)
+            {
+                writer.Array_of_arrays[i] = NewPopulatedArrays(i, i + 1, i + 2);
+                writer.Array_of_bounded_sequences[i] = new test_msgs.msg.BoundedSequences();
+                writer.Array_of_unbounded_sequences[i] = new test_msgs.msg.UnboundedSequences();
+            }
+            using var seqSeed = NewPopulatedArrays(200, 201, 202);
+            writer.Unbounded_sequence_of_arrays = new[] { seqSeed };
+            writer.WriteNativeMessage();
+
+            using var reader = new test_msgs.msg.MultiNested();
+            reader.ReadNativeMessage(((ROS2.Internal.MessageInternals)writer).Handle);
+            var shared = reader.Unbounded_sequence_of_arrays[0];
+            Assert.That(shared.IsDisposed, Is.False);
+
+            // Hold the sequence-owned element in a fixed array slot, then shrink the sequence to length 0.
+            reader.Array_of_arrays[0] = shared;
+            writer.Unbounded_sequence_of_arrays = Array.Empty<test_msgs.msg.Arrays>();
+            writer.WriteNativeMessage();
+            reader.ReadNativeMessage(((ROS2.Internal.MessageInternals)writer).Handle);
+            Assert.That(shared.IsDisposed, Is.False);
+
+            // Removing the fixed-array reference must allow normal disposal on reader Dispose().
+            reader.Array_of_arrays[0] = new test_msgs.msg.Arrays();
+            reader.Dispose();
+            Assert.That(shared.IsDisposed, Is.True);
+        }
+
+        [Test]
         public void CovariantDerivedFixedArrayIsNormalizedWithoutArrayTypeMismatch()
         {
             using var writer = NewPopulatedArrays(11, 22, 33);
