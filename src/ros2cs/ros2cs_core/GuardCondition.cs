@@ -98,7 +98,13 @@ namespace ROS2
         {
           return false;
         }
-        return NativeRcl.rcl_trigger_guard_condition(ref handle) == (int)RCLReturnEnum.RCL_RET_OK;
+        int ret = NativeRcl.rcl_trigger_guard_condition(ref handle);
+        if (ret != (int)RCLReturnEnum.RCL_RET_OK)
+        {
+          Utils.PopRclErrorString();
+          return false;
+        }
+        return true;
       }
     }
 
@@ -107,19 +113,29 @@ namespace ROS2
     {
       bool shouldNotify = false;
       Exception finiError = null;
-      lock (mutex)
+      // Serialize disposal with active rcl_wait calls via waitSetMutex; Trigger/TryTrigger only
+      // acquire the leaf mutex so waiters and wakers cannot deadlock.
+      Ros2cs.TryEnterWaitSetMutex(true);
+      try
       {
-        if (disposed)
+        lock (mutex)
         {
-          return;
+          if (disposed)
+          {
+            return;
+          }
+          int ret = NativeRcl.rcl_guard_condition_fini(ref handle);
+          disposed = true;
+          shouldNotify = true;
+          if (ret != (int)RCLReturnEnum.RCL_RET_OK)
+          {
+            finiError = Utils.CreateRclException(ret, Utils.PopRclErrorString());
+          }
         }
-        int ret = NativeRcl.rcl_guard_condition_fini(ref handle);
-        disposed = true;
-        shouldNotify = true;
-        if (ret != (int)RCLReturnEnum.RCL_RET_OK)
-        {
-          finiError = Utils.CreateRclException(ret, Utils.PopRclErrorString());
-        }
+      }
+      finally
+      {
+        Ros2cs.ExitWaitSetMutex();
       }
 
       if (shouldNotify && onDisposed != null)

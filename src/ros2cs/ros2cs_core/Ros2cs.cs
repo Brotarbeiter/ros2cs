@@ -193,9 +193,9 @@ namespace ROS2
     public static void WakeSpin()
     {
       GuardCondition wakeup = spinWakeupGuardCondition;
-      if (wakeup != null)
+      if (wakeup != null && !wakeup.TryTrigger() && !wakeup.IsDisposed && initialized)
       {
-        wakeup.TryTrigger();
+        Ros2csLogger.GetInstance().LogWarning("WakeSpin failed to trigger wait-set wakeup guard condition.");
       }
       directSpinWakeEvent.Set();
       lock (emptySpinWakeLock)
