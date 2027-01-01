@@ -107,9 +107,9 @@ namespace ROS2.Test
             reader.ReadNativeMessage(((ROS2.Internal.MessageInternals)writer).Handle);
             Assert.That(shared.IsDisposed, Is.False);
 
-            // Removing the fixed-array reference must allow normal disposal on reader Dispose().
+            // Once the fixed array also drops the moved sequence-owned element, the next read must dispose it immediately.
             reader.Array_of_arrays[0] = new test_msgs.msg.Arrays();
-            reader.Dispose();
+            reader.ReadNativeMessage(((ROS2.Internal.MessageInternals)writer).Handle);
             Assert.That(shared.IsDisposed, Is.True);
         }
 

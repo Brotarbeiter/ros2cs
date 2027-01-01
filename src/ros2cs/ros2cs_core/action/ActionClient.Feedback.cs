@@ -27,9 +27,8 @@ namespace ROS2
     private const long FeedbackDrainBudgetMs = 5;
     private const int MaxTerminalDrainBatches = 4;
 
-    private readonly HashSet<ActionUuid> pendingGoalIds = new HashSet<ActionUuid>();
-    private readonly Dictionary<ActionUuid, ActionGoalStatus> pendingGoalStatuses =
-      new Dictionary<ActionUuid, ActionGoalStatus>();
+    private readonly Dictionary<ActionUuid, PendingGoalRequest> pendingGoalsById =
+      new Dictionary<ActionUuid, PendingGoalRequest>();
     private readonly Dictionary<ActionUuid, Queue<TFeedback>> pendingFeedbackBuffers =
       new Dictionary<ActionUuid, Queue<TFeedback>>();
     private volatile bool hasPendingTerminalDrain;
@@ -59,8 +58,7 @@ namespace ROS2
 
     private void ClearPendingFeedbackStateLocked()
     {
-      pendingGoalIds.Clear();
-      pendingGoalStatuses.Clear();
+      pendingGoalsById.Clear();
       hasPendingTerminalDrain = false;
       foreach (var queue in pendingFeedbackBuffers.Values)
       {
@@ -79,25 +77,11 @@ namespace ROS2
 
     private void RecordPendingStatusLocked(ActionUuid id, ActionGoalStatus status)
     {
-      if (!pendingGoalIds.Contains(id))
+      // Store control status directly on PendingGoalRequest with no feedback-buffer cap.
+      if (pendingGoalsById.TryGetValue(id, out PendingGoalRequest pending))
       {
-        return;
+        pending.EarlyStatus = status;
       }
-      if (pendingGoalStatuses.Count >= MaxBufferedFeedbackGoals && !pendingGoalStatuses.ContainsKey(id))
-      {
-        return;
-      }
-      pendingGoalStatuses[id] = status;
-    }
-
-    private bool TryTakePendingStatusLocked(ActionUuid id, out ActionGoalStatus status)
-    {
-      if (pendingGoalStatuses.TryGetValue(id, out status))
-      {
-        pendingGoalStatuses.Remove(id);
-        return true;
-      }
-      return false;
     }
 
     private static void DisposeFeedbackQueue(Queue<TFeedback> queue)
@@ -123,7 +107,7 @@ namespace ROS2
     {
       lock (mutex)
       {
-        pendingGoalIds.Add(id);
+        pendingGoalsById[id] = new PendingGoalRequest { GoalId = id };
       }
     }
 
@@ -137,7 +121,7 @@ namespace ROS2
 
     private void BufferPendingFeedbackLocked(ActionUuid id, TFeedback fb)
     {
-      if (!pendingGoalIds.Contains(id))
+      if (!pendingGoalsById.ContainsKey(id))
       {
         fb?.Dispose();
         return;

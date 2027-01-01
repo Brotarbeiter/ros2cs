@@ -421,6 +421,46 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
 @[  end for]@
   }
 
+  private void PruneUnreferencedOwnedSequenceElements()
+  {
+    if (ownedSequenceElements.Count == 0)
+    {
+      return;
+    }
+    if (_referencedOwnedScratch == null)
+    {
+      _referencedOwnedScratch = new System.Collections.Generic.HashSet<object>(ReferenceEqualityComparer.Instance);
+    }
+    _referencedOwnedScratch.Clear();
+    CollectLiveMessageReferences(_referencedOwnedScratch);
+    System.Collections.Generic.List<object> toDispose = null;
+    try
+    {
+      foreach (object element in ownedSequenceElements)
+      {
+        if (!_referencedOwnedScratch.Contains(element))
+        {
+          if (toDispose == null) { toDispose = new System.Collections.Generic.List<object>(); }
+          toDispose.Add(element);
+        }
+      }
+      if (toDispose != null)
+      {
+        for (int i = 0; i < toDispose.Count; ++i)
+        {
+          object element = toDispose[i];
+          ownedSequenceElements.Remove(element);
+          IDisposable disposable = element as IDisposable;
+          if (disposable != null) { disposable.Dispose(); }
+        }
+      }
+    }
+    finally
+    {
+      _referencedOwnedScratch.Clear();
+    }
+  }
+
   // Disposes read-owned elements from a nested fixed-size array that are no longer referenced
   // by any nested message field, array, or sequence on this message instance (O(n) via reference HashSet).
   private void DisposeReplacedOwnedElements(
@@ -838,6 +878,9 @@ public class @(message_class) : @(internals_interface), @(parent_interface)
     }
 @[  end if]@
 @[end for]@
+@[if has_nested_fixed_array]@
+      PruneUnreferencedOwnedSequenceElements();
+@[end if]@
     }
   }
 

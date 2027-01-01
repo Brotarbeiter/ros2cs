@@ -101,6 +101,7 @@ namespace ROS2
       internal ActionUuid GoalId;
       internal Action<TFeedback> FeedbackCallback;
       internal TaskCompletionSource<ClientGoalHandle<TAction, TGoal, TResult, TFeedback>> Completion;
+      internal ActionGoalStatus? EarlyStatus;
     }
 
     private sealed class PendingResultRequest

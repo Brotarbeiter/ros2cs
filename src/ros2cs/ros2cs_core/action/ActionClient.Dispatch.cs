@@ -48,7 +48,7 @@ namespace ROS2
         lock (mutex)
         {
           ThrowIfDisposedLocked();
-          if (pendingGoalIds.Contains(id) || trackedGoals.ContainsKey(id))
+          if (pendingGoalsById.ContainsKey(id) || trackedGoals.ContainsKey(id))
           {
             throw new ArgumentException("Duplicate active action goal UUID.", nameof(goalId));
           }
@@ -57,13 +57,14 @@ namespace ROS2
           {
             Utils.CheckReturnEnum(ret);
           }
-          pendingGoalIds.Add(id);
-          pendingGoals[seq] = new PendingGoalRequest
+          var pendingRequest = new PendingGoalRequest
           {
             GoalId = id,
             FeedbackCallback = feedbackCallback,
             Completion = tcs
           };
+          pendingGoalsById[id] = pendingRequest;
+          pendingGoals[seq] = pendingRequest;
         }
       }
       return tcs.Task;
@@ -169,6 +170,7 @@ namespace ROS2
         ClientGoalHandle<TAction, TGoal, TResult, TFeedback> handle = null;
         List<Action> bufferedCallbacks = null;
         List<Action> drainedCallbacks = null;
+        Exception drainError = null;
         bool wakeForTerminalDrain = false;
         using (Message resp = actionDef.CreateSendGoalResponse())
         {
@@ -184,8 +186,8 @@ namespace ROS2
             internals.ReadNativeMessage();
             if (!pendingGoals.TryGetValue(header.sequence_number, out pending)) { continue; }
             pendingGoals.Remove(header.sequence_number);
-            pendingGoalIds.Remove(pending.GoalId);
-            bool hasEarlyStatus = TryTakePendingStatusLocked(pending.GoalId, out ActionGoalStatus earlyStatus);
+            pendingGoalsById.Remove(pending.GoalId);
+            ActionGoalStatus? earlyStatus = pending.EarlyStatus;
             actionDef.ReadSendGoalResponse(resp, out bool accepted, out int sec, out uint nanosec);
             handle = new ClientGoalHandle<TAction, TGoal, TResult, TFeedback>(this, pending.GoalId, accepted, sec, nanosec);
             if (accepted)
@@ -193,15 +195,24 @@ namespace ROS2
               var tracked = new TrackedGoal { Handle = handle, FeedbackCallback = pending.FeedbackCallback };
               trackedGoals[pending.GoalId] = tracked;
               bufferedCallbacks = BuildBufferedCallbacksLocked(pending.GoalId, pending.FeedbackCallback, accepted: true);
-              if (hasEarlyStatus)
+              if (earlyStatus.HasValue)
               {
-                handle.SetStatus(earlyStatus);
-                if (earlyStatus == ActionGoalStatus.Succeeded
-                    || earlyStatus == ActionGoalStatus.Canceled
-                    || earlyStatus == ActionGoalStatus.Aborted)
+                ActionGoalStatus st = earlyStatus.Value;
+                handle.SetStatus(st);
+                if (st == ActionGoalStatus.Succeeded
+                    || st == ActionGoalStatus.Canceled
+                    || st == ActionGoalStatus.Aborted)
                 {
-                  drainedCallbacks = DrainQueuedFeedbacksLocked(out bool drainReachedEmpty);
-                  wakeForTerminalDrain = RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
+                  try
+                  {
+                    drainedCallbacks = DrainQueuedFeedbacksLocked(out bool drainReachedEmpty);
+                    wakeForTerminalDrain = RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
+                  }
+                  catch (Exception e)
+                  {
+                    drainError = e;
+                    wakeForTerminalDrain = RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty: false);
+                  }
                 }
               }
             }
@@ -216,6 +227,10 @@ namespace ROS2
         pending.Completion.TrySetResult(handle);
         InvokeAll(bufferedCallbacks);
         InvokeAll(drainedCallbacks);
+        if (drainError != null)
+        {
+          Ros2csLogger.GetInstance().LogError("ActionClient failed draining feedback on early terminal goal response: " + drainError);
+        }
       }
     }
 
