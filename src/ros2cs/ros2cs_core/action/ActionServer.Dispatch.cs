@@ -218,7 +218,13 @@ namespace ROS2
         }
 
         ActionGoalResponse decision = ActionGoalResponse.AcceptAndExecute;
-        if (goalCallback != null)
+        if (goalId.IsZero)
+        {
+          // All-zero UUID is reserved for CancelAllGoals semantics; never accept it as a goal ID.
+          Ros2csLogger.GetInstance().LogWarning("ActionServer rejecting goal request with all-zero UUID.");
+          decision = ActionGoalResponse.Reject;
+        }
+        else if (goalCallback != null)
         {
           try { decision = goalCallback(goalId, goal); }
           catch (Exception e)

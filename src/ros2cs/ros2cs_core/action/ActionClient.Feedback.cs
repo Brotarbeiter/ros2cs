@@ -1,0 +1,225 @@
+// Copyright (c) 2026 Jianbin Liu.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using ROS2.Internal;
+
+namespace ROS2
+{
+  public partial class ActionClient<TAction, TGoal, TResult, TFeedback>
+  {
+    private const int MaxBufferedFeedbackGoals = 256;
+    private const int MaxBufferedFeedbackPerGoal = 64;
+    private const int MaxFeedbackDrainBatch = 64;
+    private const long FeedbackDrainBudgetMs = 5;
+    private const int MaxTerminalDrainBatches = 4;
+
+    private readonly HashSet<ActionUuid> pendingGoalIds = new HashSet<ActionUuid>();
+    private readonly Dictionary<ActionUuid, Queue<TFeedback>> pendingFeedbackBuffers =
+      new Dictionary<ActionUuid, Queue<TFeedback>>();
+
+    private void ClearPendingFeedbackStateLocked()
+    {
+      pendingGoalIds.Clear();
+      foreach (var queue in pendingFeedbackBuffers.Values)
+      {
+        DisposeFeedbackQueue(queue);
+      }
+      pendingFeedbackBuffers.Clear();
+    }
+
+    private static void DisposeFeedbackQueue(Queue<TFeedback> queue)
+    {
+      if (queue == null) { return; }
+      while (queue.Count > 0)
+      {
+        TFeedback item = queue.Dequeue();
+        try { item?.Dispose(); }
+        catch { }
+      }
+    }
+
+    internal void BufferPendingFeedbackForTests(ActionUuid id, TFeedback fb)
+    {
+      lock (mutex)
+      {
+        BufferPendingFeedbackLocked(id, fb);
+      }
+    }
+
+    internal void RegisterPendingGoalIdForTests(ActionUuid id)
+    {
+      lock (mutex)
+      {
+        pendingGoalIds.Add(id);
+      }
+    }
+
+    internal int GetPendingFeedbackBufferCountForTests(ActionUuid id)
+    {
+      lock (mutex)
+      {
+        return pendingFeedbackBuffers.TryGetValue(id, out var queue) ? queue.Count : 0;
+      }
+    }
+
+    private void BufferPendingFeedbackLocked(ActionUuid id, TFeedback fb)
+    {
+      if (!pendingGoalIds.Contains(id))
+      {
+        fb?.Dispose();
+        return;
+      }
+      if (!pendingFeedbackBuffers.TryGetValue(id, out Queue<TFeedback> queue))
+      {
+        if (pendingFeedbackBuffers.Count >= MaxBufferedFeedbackGoals)
+        {
+          fb?.Dispose();
+          return;
+        }
+        queue = new Queue<TFeedback>();
+        pendingFeedbackBuffers[id] = queue;
+      }
+      while (queue.Count >= MaxBufferedFeedbackPerGoal)
+      {
+        TFeedback oldest = queue.Dequeue();
+        try { oldest?.Dispose(); }
+        catch { }
+      }
+      queue.Enqueue(fb);
+    }
+
+    private List<Action> BuildBufferedCallbacksLocked(ActionUuid id, Action<TFeedback> callback, bool accepted)
+    {
+      if (!pendingFeedbackBuffers.TryGetValue(id, out Queue<TFeedback> queue))
+      {
+        return null;
+      }
+      pendingFeedbackBuffers.Remove(id);
+      if (!accepted || callback == null)
+      {
+        DisposeFeedbackQueue(queue);
+        return null;
+      }
+      var callbacks = new List<Action>(queue.Count);
+      while (queue.Count > 0)
+      {
+        TFeedback capturedFb = queue.Dequeue();
+        Action<TFeedback> capturedCb = callback;
+        callbacks.Add(() =>
+        {
+          try { capturedCb(capturedFb); }
+          catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
+        });
+      }
+      return callbacks;
+    }
+
+    private bool TryTakeOneFeedbackLocked(out Action<TFeedback> cb, out TFeedback fb)
+    {
+      cb = null;
+      fb = default(TFeedback);
+      using (Message msg = actionDef.CreateFeedbackMessage())
+      {
+        var internals = (MessageInternals)msg;
+        int ret = NativeRclActions.rcl_action_take_feedback(ref clientHandle, internals.Handle);
+        if (ret == RclActionRet.ClientTakeFailed) { return false; }
+        if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
+        internals.ReadNativeMessage();
+        actionDef.ReadFeedbackMessage(msg, out byte[] rawId, out fb);
+        ActionUuid id = ActionUuid.FromBytes(rawId);
+        if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
+        {
+          cb = tracked.FeedbackCallback;
+          return true;
+        }
+        BufferPendingFeedbackLocked(id, fb);
+        fb = default(TFeedback);
+        return true;
+      }
+    }
+
+    private List<Action> DrainQueuedFeedbacksLocked(out bool reachedEmpty)
+    {
+      List<Action> callbacks = null;
+      reachedEmpty = false;
+      var watch = Stopwatch.StartNew();
+      for (int count = 0; count < MaxFeedbackDrainBatch; count++)
+      {
+        if (disposed) { return callbacks; }
+        if (count > 0 && watch.ElapsedMilliseconds >= FeedbackDrainBudgetMs) { return callbacks; }
+        if (!TryTakeOneFeedbackLocked(out Action<TFeedback> cb, out TFeedback fb))
+        {
+          reachedEmpty = true;
+          return callbacks;
+        }
+        if (cb != null)
+        {
+          if (callbacks == null) { callbacks = new List<Action>(); }
+          var capturedCb = cb;
+          var capturedFb = fb;
+          callbacks.Add(() =>
+          {
+            try { capturedCb(capturedFb); }
+            catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
+          });
+        }
+      }
+      return callbacks;
+    }
+
+    private void RetireTerminalGoalLocked(ActionUuid id, TrackedGoal tracked, bool drainReachedEmpty)
+    {
+      if (drainReachedEmpty || tracked.TerminalDrainBatches >= MaxTerminalDrainBatches)
+      {
+        tracked.FeedbackCallback = null;
+        trackedGoals.Remove(id);
+        return;
+      }
+      tracked.TerminalPendingDrain = true;
+      tracked.TerminalDrainBatches++;
+    }
+
+    private void RetireDrainedTerminalGoalsLocked(bool reachedEmpty)
+    {
+      List<ActionUuid> toRemove = null;
+      foreach (var pair in trackedGoals)
+      {
+        if (pair.Value.TerminalPendingDrain)
+        {
+          if (!reachedEmpty)
+          {
+            pair.Value.TerminalDrainBatches++;
+            if (pair.Value.TerminalDrainBatches < MaxTerminalDrainBatches)
+            {
+              continue;
+            }
+          }
+          pair.Value.FeedbackCallback = null;
+          if (toRemove == null) { toRemove = new List<ActionUuid>(); }
+          toRemove.Add(pair.Key);
+        }
+      }
+      if (toRemove != null)
+      {
+        for (int i = 0; i < toRemove.Count; i++)
+        {
+          trackedGoals.Remove(toRemove[i]);
+        }
+      }
+    }
+  }
+}

@@ -180,6 +180,7 @@ set(CS_SOURCES
   GuardCondition.cs
   action/ActionClient.cs
   action/ActionClient.Dispatch.cs
+  action/ActionClient.Feedback.cs
   action/ActionServer.cs
   action/ActionServer.Dispatch.cs
   Client.cs

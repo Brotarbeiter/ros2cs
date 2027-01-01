@@ -113,6 +113,8 @@ namespace ROS2
     {
       internal ClientGoalHandle<TAction, TGoal, TResult, TFeedback> Handle;
       internal Action<TFeedback> FeedbackCallback;
+      internal bool TerminalPendingDrain;
+      internal int TerminalDrainBatches;
     }
 
     private readonly TAction actionDef = new TAction();
@@ -264,6 +266,7 @@ namespace ROS2
         actions.Add(() => captured.TrySetException(ex));
       }
       pendingCancels.Clear();
+      ClearPendingFeedbackStateLocked();
       trackedGoals.Clear();
       return actions;
     }

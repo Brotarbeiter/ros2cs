@@ -32,6 +32,10 @@ namespace ROS2
         throw new ArgumentNullException(nameof(goal));
       }
       ActionUuid id = goalId ?? ActionUuid.NewRandom();
+      if (id.IsZero)
+      {
+        throw new ArgumentException("The goal UUID must not be zero.", nameof(goalId));
+      }
       byte[] rawId = id.ToBytes();
       var tcs = new TaskCompletionSource<ClientGoalHandle<TAction, TGoal, TResult, TFeedback>>(
         TaskCreationOptions.RunContinuationsAsynchronously);
@@ -44,11 +48,16 @@ namespace ROS2
         lock (mutex)
         {
           ThrowIfDisposedLocked();
+          if (pendingGoalIds.Contains(id) || trackedGoals.ContainsKey(id))
+          {
+            throw new ArgumentException("Duplicate active action goal UUID.", nameof(goalId));
+          }
           int ret = NativeRclActions.rcl_action_send_goal_request(ref clientHandle, internals.Handle, out long seq);
           if (ret != RclActionRet.Ok)
           {
             Utils.CheckReturnEnum(ret);
           }
+          pendingGoalIds.Add(id);
           pendingGoals[seq] = new PendingGoalRequest
           {
             GoalId = id,
@@ -157,6 +166,7 @@ namespace ROS2
       {
         PendingGoalRequest pending = null;
         ClientGoalHandle<TAction, TGoal, TResult, TFeedback> handle = null;
+        List<Action> bufferedCallbacks = null;
         using (Message resp = actionDef.CreateSendGoalResponse())
         {
           var internals = (MessageInternals)resp;
@@ -171,52 +181,19 @@ namespace ROS2
             internals.ReadNativeMessage();
             if (!pendingGoals.TryGetValue(header.sequence_number, out pending)) { continue; }
             pendingGoals.Remove(header.sequence_number);
+            pendingGoalIds.Remove(pending.GoalId);
             actionDef.ReadSendGoalResponse(resp, out bool accepted, out int sec, out uint nanosec);
             handle = new ClientGoalHandle<TAction, TGoal, TResult, TFeedback>(this, pending.GoalId, accepted, sec, nanosec);
             if (accepted)
             {
               trackedGoals[pending.GoalId] = new TrackedGoal { Handle = handle, FeedbackCallback = pending.FeedbackCallback };
             }
+            bufferedCallbacks = BuildBufferedCallbacksLocked(pending.GoalId, pending.FeedbackCallback, accepted);
           }
         }
+        InvokeAll(bufferedCallbacks);
         pending.Completion.TrySetResult(handle);
       }
-    }
-
-    private List<Action> DrainQueuedFeedbacksLocked()
-    {
-      List<Action> callbacks = null;
-      while (!disposed)
-      {
-        Action<TFeedback> cb = null;
-        TFeedback fb = default(TFeedback);
-        using (Message msg = actionDef.CreateFeedbackMessage())
-        {
-          var internals = (MessageInternals)msg;
-          int ret = NativeRclActions.rcl_action_take_feedback(ref clientHandle, internals.Handle);
-          if (ret == RclActionRet.ClientTakeFailed) { break; }
-          if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
-          internals.ReadNativeMessage();
-          actionDef.ReadFeedbackMessage(msg, out byte[] rawId, out fb);
-          ActionUuid id = ActionUuid.FromBytes(rawId);
-          if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
-          {
-            cb = tracked.FeedbackCallback;
-          }
-        }
-        if (cb != null)
-        {
-          if (callbacks == null) { callbacks = new List<Action>(); }
-          var capturedCb = cb;
-          var capturedFb = fb;
-          callbacks.Add(() =>
-          {
-            try { capturedCb(capturedFb); }
-            catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
-          });
-        }
-      }
-      return callbacks;
     }
 
     private void TakeStatuses()
@@ -243,6 +220,7 @@ namespace ROS2
               Marshal.Copy(idsPtr, idBuf, 0, idBuf.Length);
               Marshal.Copy(statusesPtr, stBuf, 0, stBuf.Length);
               bool drainedFeedback = false;
+              bool drainReachedEmpty = false;
               for (int i = 0; i < count; i++)
               {
                 ActionUuid id = ActionUuid.FromBytesAt(idBuf, i * 16);
@@ -254,14 +232,12 @@ namespace ROS2
                   {
                     if (!drainedFeedback)
                     {
-                      feedbackCallbacks = DrainQueuedFeedbacksLocked();
+                      feedbackCallbacks = DrainQueuedFeedbacksLocked(out drainReachedEmpty);
                       drainedFeedback = true;
                     }
-                    // Drop terminal goals after draining queued feedback so long-running clients stay bounded.
                     if (trackedGoals.TryGetValue(id, out TrackedGoal current))
                     {
-                      current.FeedbackCallback = null;
-                      trackedGoals.Remove(id);
+                      RetireTerminalGoalLocked(id, current, drainReachedEmpty);
                     }
                   }
                 }
@@ -284,22 +260,13 @@ namespace ROS2
       {
         Action<TFeedback> cb = null;
         TFeedback fb = default(TFeedback);
-        using (Message msg = actionDef.CreateFeedbackMessage())
+        lock (mutex)
         {
-          var internals = (MessageInternals)msg;
-          lock (mutex)
+          if (disposed) { return; }
+          if (!TryTakeOneFeedbackLocked(out cb, out fb))
           {
-            if (disposed) { return; }
-            int ret = NativeRclActions.rcl_action_take_feedback(ref clientHandle, internals.Handle);
-            if (ret == RclActionRet.ClientTakeFailed) { return; }
-            if (ret != RclActionRet.Ok) { Utils.CheckReturnEnum(ret); }
-            internals.ReadNativeMessage();
-            actionDef.ReadFeedbackMessage(msg, out byte[] rawId, out fb);
-            ActionUuid id = ActionUuid.FromBytes(rawId);
-            if (trackedGoals.TryGetValue(id, out TrackedGoal tracked))
-            {
-              cb = tracked.FeedbackCallback;
-            }
+            RetireDrainedTerminalGoalsLocked(reachedEmpty: true);
+            return;
           }
         }
         if (cb != null)
@@ -307,6 +274,10 @@ namespace ROS2
           try { cb(fb); }
           catch (Exception e) { Ros2csLogger.GetInstance().LogError("ActionClient feedback callback error: " + e); }
         }
+      }
+      lock (mutex)
+      {
+        if (!disposed) { RetireDrainedTerminalGoalsLocked(reachedEmpty: false); }
       }
     }
 
@@ -381,17 +352,17 @@ namespace ROS2
             var goalStatus = (ActionGoalStatus)status;
             if (trackedGoals.TryGetValue(pending.GoalId, out TrackedGoal tracked))
             {
+              bool drainReachedEmpty = false;
               try
               {
-                feedbackCallbacks = DrainQueuedFeedbacksLocked();
+                feedbackCallbacks = DrainQueuedFeedbacksLocked(out drainReachedEmpty);
               }
               catch (Exception e)
               {
                 drainError = e;
               }
               tracked.Handle.SetStatus(goalStatus);
-              tracked.FeedbackCallback = null;
-              trackedGoals.Remove(pending.GoalId);
+              RetireTerminalGoalLocked(pending.GoalId, tracked, drainReachedEmpty);
             }
             result = new ActionResultResponse<TResult>(goalStatus, payload);
           }
