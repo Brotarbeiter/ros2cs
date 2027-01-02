@@ -15,6 +15,7 @@ Ros2cs
 > - Refreshed the verification evidence baseline to v1.1.0.
 > - Updated release references to v1.2.0 and documented the ros2cs_core standalone dependency-order fix.
 > - Updated target prerelease references to v1.3.0-rc.1.
+> - Updated target prerelease references to v1.3.0-rc.2.
 
 A C# .NET library for ROS2, including C# implementation of rcl APIs, message generation, tests and examples.
 
@@ -26,12 +27,12 @@ For the Brotarbeiter fork, `main` is the maintained integration line.
 
 The upstream RobotecAI repository and its historical branches remain the original source and licensing history, but they are no longer used as the active integration target for this Jazzy/R2FU line. Upstream changes should be reviewed and cherry-picked deliberately rather than merged blindly.
 
-Downstream projects should use the latest public maintenance release for a
-stable, reproducible pin:
+Downstream projects should pin a published maintenance release (latest stable:
+`v1.2.0`; target prerelease, pending release verification: `v1.3.0-rc.2`):
 
 ```text
 https://github.com/Brotarbeiter/ros2cs.git
-version: v1.3.0-rc.1
+version: v1.3.0-rc.2
 ```
 
 Use `main` only when intentionally tracking current development:
@@ -43,8 +44,8 @@ version: main
 
 Release notes and artifacts:
 
-- https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.3.0-rc.1
-- previous: https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0
+- target prerelease (pending verification): https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.3.0-rc.2
+- latest stable: https://github.com/Brotarbeiter/ros2cs/releases/tag/v1.2.0
 
 ### Features
 
